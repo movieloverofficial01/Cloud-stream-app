@@ -37,6 +37,24 @@ video{width:100%;height:100%;object-fit:contain}
 #unlock{position:absolute;top:12px;right:12px;display:none}
 #menu{position:absolute;inset:0;background:#000e;overflow:auto;padding:16px;display:none}
 #menu button{display:block;width:100%;text-align:left;margin:4px 0}
+.top{display:flex;align-items:center;gap:8px}.top h1{margin:12px 0}
+.rrow,.erow{display:flex;align-items:center;gap:12px;padding:12px 0;cursor:pointer}
+.ico,.eico{flex:none;width:44px;height:44px;border-radius:50%;background:#1b1d3a center/cover;display:flex;align-items:center;justify-content:center;font-weight:700;color:#6f7bff}
+.eico{border-radius:8px;width:48px;height:72px}
+.rt{flex:1;min-width:0}.rt b{font-size:17px;font-weight:500}
+.rt small{display:block;color:#aaa;margin:2px 0}.rt p{color:#9a9ba5;font-size:13px}
+.rrow>button,.ad{background:none;font-size:22px;border:2px solid #e8e9ee;border-radius:50%;width:42px;height:42px;padding:0;flex:none}
+.rrow>button{border:0}
+.chips2{display:flex;gap:8px;overflow-x:auto;margin:8px 0}
+.chips2 button{background:#e8e9ee;color:#000;border-radius:14px;white-space:nowrap}
+.fab{position:fixed;right:16px;bottom:140px;z-index:3;background:#1b1d3a;color:#e8e9ee;border-radius:18px;padding:16px 22px;font-size:16px}
+.stats{background:#141414;margin:16px -12px 0;padding:14px 16px 20px}
+.stats .bar{height:14px;border-radius:7px;background:#9a9ea5;overflow:hidden;margin:12px 0}
+.stats .bar i{display:block;height:100%;background:#e8e9ee}
+.stats p{display:flex;gap:14px;flex-wrap:wrap;font-size:15px}
+.dot{display:inline-block;width:14px;height:14px;border-radius:4px;background:#e8e9ee;margin-right:6px;vertical-align:-2px}.dot.g{background:#9a9ea5}
+.dlg{position:fixed;inset:0;background:#000b;z-index:9;display:flex;align-items:center;padding:20px}
+.dlg>div{background:#141414;border-radius:16px;padding:16px;width:100%}.dlg input{background:#252525}
 </style>
 </head>
 <body>
@@ -66,20 +84,72 @@ const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{retur
 const save=(k,x)=>{try{localStorage.setItem(k,JSON.stringify(x))}catch{}};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const bg=u=>u?`style="background-image:url('${esc(encodeURI(u))}')"`:'';
-let repos=load('repos',['repo.json']), favs=load('favs',[]), hist=load('hist',{}), items=[], errors=[], tab='home', cur, hls, dash, srcIndex=0;
+let repos=load('repos',['repo.json']), favs=load('favs',[]), hist=load('hist',{}), items=[], errors=[], tab='home', cur, hls, dash, srcIndex=0, info={}, repoView=null;
 
 async function loadRepos(){
-  items=[];errors=[];
+  items=[];errors=[];info={};
   for(const u of repos){
     try{
       const url=u.replace('github.com','raw.githubusercontent.com').replace('/blob/','/');
       const r=await fetch(url,{cache:'no-store'});
       if(!r.ok)throw 0;
       const data=await r.json();
-      items.push(...data.items.filter(i=>i.title&&i.sources?.length).map(i=>({...i,repo:data.name||'Repo',id:u+'|'+i.title})));
+      const list=data.items.filter(i=>i.title&&i.sources?.length).map(i=>({...i,repo:data.name||'Repo',id:u+'|'+i.title}));
+      info[u]={name:data.name||u,desc:data.description||u,icon:data.icon,items:list};
+      items.push(...list);
     }catch{errors.push(u)}
   }
-  show('home');
+  if(repoView&&!info[repoView])repoView=null;
+  show(tab==='settings'?'settings':'home');
+}
+const statsHtml=()=>{const n=items.length,a=items.filter(i=>favs.includes(i.id)).length;
+  return `<h2>Library</h2><div class="bar"><i style="width:${n?a/n*100:0}%"></i></div><p><span><span class="dot"></span>In My list: ${a}</span><span><span class="dot g"></span>Not added: ${n-a}</span></p>`};
+function addDlg(){
+  const d=document.createElement('div');d.className='dlg';
+  d.innerHTML=`<div><h3>Add repository</h3><input id="url" placeholder="GitHub repo.json link"><button class="main wide" id="ok">Add</button><button class="wide" id="no">Cancel</button></div>`;
+  document.body.append(d);$('#url').focus();
+  $('#no').onclick=()=>d.remove();
+  $('#ok').onclick=()=>{const u=$('#url').value.trim();d.remove();if(u&&!repos.includes(u)){repos.push(u);save('repos',repos);loadRepos()}};
+}
+function extPage(){
+  $('#app').innerHTML=`<div class="page"><h1>Extensions</h1><input id="rq" placeholder="Search..."><div id="rl"></div>
+    <div class="stats">${statsHtml()}</div></div><button class="fab" id="addr">＋ Add repository</button>`;
+  const draw=()=>{
+    const q=$('#rq').value.toLowerCase();
+    $('#rl').innerHTML=repos.map((r,n)=>({r,n,f:info[r]})).filter(x=>(x.f?x.f.name:x.r).toLowerCase().includes(q)).map(({r,n,f})=>{
+      const tot=f?f.items.length:0,add=f?f.items.filter(i=>favs.includes(i.id)).length:0;
+      return `<div class="rrow" data-open="${n}"><div class="ico" ${bg(f?.icon)}>${f?.icon?'':esc((f?f.name:r)[0])}</div>
+        <div class="rt"><b>${esc(f?f.name:r)}</b><small>${f?`In list: ${add}/${tot}`:'Could not load'}</small><p>${esc(f?f.desc:r)}</p></div>
+        <button data-del="${n}">🗑</button></div>`}).join('');
+    document.querySelectorAll('[data-open]').forEach(el=>el.onclick=()=>{const r=repos[+el.dataset.open];if(info[r]){repoView=r;show('settings')}});
+    document.querySelectorAll('[data-del]').forEach(b=>b.onclick=e=>{e.stopPropagation();const n=+b.dataset.del;
+      if(confirm('Remove this repository?')){repos.splice(n,1);save('repos',repos);loadRepos()}});
+  };
+  $('#rq').oninput=draw;draw();
+  $('#addr').onclick=addDlg;
+}
+function repoPage(u){
+  const f=info[u];let q='',chip='';
+  const cats=[...new Set(f.items.flatMap(i=>[i.category||'Movies',...(i.genres||[])]))];
+  $('#app').innerHTML=`<div class="page"><div class="top"><button id="rb">←</button><h1>${esc(f.name)}</h1></div>
+    <input id="rq" placeholder="Search..."><div class="chips2" id="cats">${cats.map(c=>`<button data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+    <div id="rl"></div><div class="stats" id="st"></div></div>`;
+  const draw=()=>{
+    $('#st').innerHTML=statsHtml();
+    $('#rl').innerHTML=f.items.filter(i=>i.title.toLowerCase().includes(q)&&(!chip||(i.category||'Movies')===chip||(i.genres||[]).includes(chip))).map(i=>{
+      const bits=[i.year,(i.genres||[]).join(', '),i.sources.length+(i.sources.length>1?' sources':' source')].filter(Boolean);
+      return `<div class="erow" data-id="${esc(i.id)}"><div class="eico" ${bg(i.poster)}></div>
+        <div class="rt"><b>${esc(i.title)}</b><small>${esc(bits.join(' · '))}</small><p>${esc(i.description)}</p></div>
+        <button class="ad" data-add="${esc(i.id)}">${favs.includes(i.id)?'✓':'⭳'}</button></div>`}).join('')||'<p>No items</p>';
+    document.querySelectorAll('.erow').forEach(el=>el.onclick=()=>details(find(el.dataset.id)));
+    document.querySelectorAll('[data-add]').forEach(b=>b.onclick=e=>{e.stopPropagation();toggleFav(find(b.dataset.add));draw()});
+  };
+  $('#rb').onclick=()=>{repoView=null;show('settings')};
+  $('#rq').oninput=e=>{q=e.target.value.toLowerCase();draw()};
+  document.querySelectorAll('#cats button').forEach(b=>b.onclick=()=>{
+    chip=chip===b.dataset.c?'':b.dataset.c;
+    document.querySelectorAll('#cats button').forEach(x=>x.style.opacity=!chip||x.dataset.c===chip?1:.45);draw()});
+  draw();
 }
 const card=i=>`<div class="card" data-id="${esc(i.id)}"><div class="poster" ${bg(i.poster)}></div>${esc(i.title)}</div>`;
 const row=(t,a)=>a.length?`<section><h2>${esc(t)}</h2><div class="row">${a.map(card).join('')}</div></section>`:'';
@@ -105,15 +175,13 @@ function show(t){
   }else if(t==='library'){
     app.innerHTML=`<div class="page"><h1>My list</h1><div class="grid">${items.filter(i=>favs.includes(i.id)).map(card).join('')}</div></div>`;
   }else{
-    app.innerHTML=`<div class="page"><h1>Repos</h1><input id="url" placeholder="GitHub repo.json link"><button class="main wide" id="add">Add repo</button>
-      ${repos.map((r,n)=>`<h3>${esc(r)}${errors.includes(r)?' (could not load)':''}</h3><button data-del="${n}">Remove</button>`).join('')}</div>`;
-    $('#add').onclick=()=>{const u=$('#url').value.trim();if(u&&!repos.includes(u)){repos.push(u);save('repos',repos);loadRepos()}};
-    document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{repos.splice(+b.dataset.del,1);save('repos',repos);loadRepos()});
+    if(repoView&&info[repoView])repoPage(repoView);else extPage();
   }
   bind();
 }
+function toggleFav(i){favs=favs.includes(i.id)?favs.filter(x=>x!==i.id):[...favs,i.id];save('favs',favs)}
 function fav(i){
-  favs=favs.includes(i.id)?favs.filter(x=>x!==i.id):[...favs,i.id];save('favs',favs);
+  toggleFav(i);
   alert(favs.includes(i.id)?'Added to My list':'Removed from My list');
 }
 function details(i){
@@ -180,7 +248,7 @@ $('#src').onclick=()=>{
   m.querySelectorAll('button').forEach((b,n)=>b.onclick=()=>{m.style.display='none';opts[n][1]()});
 };
 $('#file').onchange=e=>{const f=e.target.files[0];if(f)subtitle(URL.createObjectURL(f))};
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.t));
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{repoView=null;show(b.dataset.t)});
 loadRepos();
 </script>
 </body>
