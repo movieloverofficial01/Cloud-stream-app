@@ -4,22 +4,20 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v3
         with: { gradle-version: '8.7' }
-      - name: Create Android project
+      - name: Create native project
         run: |
-          mkdir -p app/src/main/java/com/example/mycinema app/src/main/assets
-          cp index.html repo.json app/src/main/assets/
+          P=app/src/main/java/com/example/mycinema
+          mkdir -p $P
 
           cat > settings.gradle <<'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
           include ':app'
           EOF
-
           echo "android.useAndroidX=true" > gradle.properties
 
           cat > app/build.gradle <<'EOF'
@@ -27,108 +25,326 @@ jobs:
           android {
               namespace 'com.example.mycinema'
               compileSdk 34
-              defaultConfig {
-                  applicationId 'com.example.mycinema'
-                  minSdk 24
-                  targetSdk 34
-                  versionCode 1
-                  versionName '1.0'
-              }
+              defaultConfig { applicationId 'com.example.mycinema'; minSdk 24; targetSdk 34; versionCode 2; versionName '2.0' }
           }
-          dependencies { implementation 'androidx.webkit:webkit:1.11.0' }
+          dependencies {
+              implementation 'androidx.media3:media3-exoplayer:1.4.1'
+              implementation 'androidx.media3:media3-exoplayer-hls:1.4.1'
+              implementation 'androidx.media3:media3-exoplayer-dash:1.4.1'
+              implementation 'androidx.media3:media3-ui:1.4.1'
+              implementation 'com.github.bumptech.glide:glide:4.16.0'
+          }
           EOF
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET"/>
-            <application android:label="My Cinema" android:theme="@android:style/Theme.Black.NoTitleBar">
-              <activity android:name=".MainActivity" android:exported="true"
-                  android:configChanges="orientation|screenSize|keyboardHidden|screenLayout">
+            <application android:label="My Cinema" android:theme="@android:style/Theme.Material.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true">
                 <intent-filter>
                   <action android:name="android.intent.action.MAIN"/>
                   <category android:name="android.intent.category.LAUNCHER"/>
                 </intent-filter>
               </activity>
+              <activity android:name=".PlayerActivity" android:screenOrientation="sensorLandscape"
+                  android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"/>
             </application>
           </manifest>
           EOF
 
-          cat > app/src/main/java/com/example/mycinema/MainActivity.java <<'EOF'
+          cat > $P/MainActivity.java <<'EOF'
           package com.example.mycinema;
 
-          import android.app.Activity;
-          import android.content.Intent;
+          import android.app.*;
+          import android.content.*;
           import android.net.Uri;
-          import android.os.Bundle;
-          import android.view.View;
-          import android.view.ViewGroup;
-          import android.webkit.*;
-          import androidx.webkit.WebViewAssetLoader;
+          import android.os.*;
+          import android.text.*;
+          import android.view.*;
+          import android.widget.*;
+          import com.bumptech.glide.Glide;
+          import org.json.*;
+          import java.net.URL;
+          import java.util.*;
 
           public class MainActivity extends Activity {
-              private WebView web;
-              private View full;
-              private ValueCallback<Uri[]> picker;
+              static final String DEFAULT = "https://github.com/movieloverofficial01/Cloud-stream-app/blob/main/repo.json";
+              final List<JSONObject> movies = new ArrayList<>();
+              SharedPreferences prefs;
+              LinearLayout page;
+              int tab = 0;
+              boolean inDetails;
 
-              @Override
-              protected void onCreate(Bundle state) {
-                  super.onCreate(state);
-                  web = new WebView(this);
-                  setContentView(web);
-                  web.getSettings().setJavaScriptEnabled(true);
-                  web.getSettings().setDomStorageEnabled(true);
-                  web.getSettings().setMediaPlaybackRequiresUserGesture(false);
-                  final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
-                      .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this)).build();
-                  web.setWebViewClient(new WebViewClient() {
-                      @Override
-                      public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                          return loader.shouldInterceptRequest(r.getUrl());
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  prefs = getSharedPreferences("app", 0);
+                  LinearLayout root = column();
+                  ScrollView scroll = new ScrollView(this);
+                  page = column();
+                  scroll.addView(page);
+                  root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+                  LinearLayout nav = new LinearLayout(this);
+                  String[] names = {"Home", "Search", "Library", "Settings"};
+                  for (int i = 0; i < 4; i++) {
+                      final int n = i;
+                      Button btn = new Button(this);
+                      btn.setText(names[i]);
+                      btn.setOnClickListener(v -> show(n));
+                      nav.addView(btn, new LinearLayout.LayoutParams(0, -2, 1));
+                  }
+                  root.addView(nav);
+                  setContentView(root);
+                  load();
+              }
+              @Override protected void onResume() { super.onResume(); if (!inDetails && tab == 0) show(0); }
+
+              Set<String> set(String key, String def) {
+                  return new LinkedHashSet<>(prefs.getStringSet(key, def == null ? new HashSet<>() : Collections.singleton(def)));
+              }
+              void load() {
+                  Set<String> repos = set("repos", DEFAULT);
+                  new Thread(() -> {
+                      List<JSONObject> found = new ArrayList<>();
+                      int failed = 0;
+                      for (String r : repos) {
+                          try {
+                              String u = r.replace("//github.com/", "//raw.githubusercontent.com/").replace("/blob/", "/");
+                              String text = new Scanner(new URL(u).openStream(), "UTF-8").useDelimiter("\\A").next();
+                              JSONArray a = new JSONObject(text).getJSONArray("items");
+                              for (int i = 0; i < a.length(); i++) {
+                                  JSONObject m = a.getJSONObject(i);
+                                  if (m.has("title") && m.optJSONArray("sources") != null && m.getJSONArray("sources").length() > 0) found.add(m);
+                              }
+                          } catch (Exception e) { failed++; }
                       }
-                      @Override
-                      public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-                          if ("appassets.androidplatform.net".equals(r.getUrl().getHost())) return false;
-                          startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl()));
-                          return true;
+                      final int bad = failed;
+                      runOnUiThread(() -> {
+                          movies.clear();
+                          movies.addAll(found);
+                          if (bad > 0) toast(bad + " repo could not load");
+                          show(0);
+                      });
+                  }).start();
+              }
+              static String id(JSONObject m) { return m.optJSONArray("sources").optJSONObject(0).optString("url"); }
+
+              LinearLayout column() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); return l; }
+              int dp(int n) { return (int) (n * getResources().getDisplayMetrics().density); }
+              void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+              void text(ViewGroup p, String s, int size) {
+                  TextView t = new TextView(this);
+                  t.setText(s); t.setTextSize(size); t.setPadding(dp(12), dp(8), dp(12), dp(8));
+                  p.addView(t);
+              }
+              void button(String s, Runnable run) {
+                  Button b = new Button(this);
+                  b.setText(s); b.setOnClickListener(v -> run.run());
+                  page.addView(b);
+              }
+              void image(ViewGroup p, String url, int w, int h) {
+                  ImageView v = new ImageView(this);
+                  v.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                  v.setBackgroundColor(0xff1c1c34);
+                  p.addView(v, new LinearLayout.LayoutParams(w, h));
+                  if (!url.isEmpty()) Glide.with(this).load(url).into(v);
+              }
+              void row(ViewGroup p, String title, List<JSONObject> list) {
+                  if (list.isEmpty()) return;
+                  text(p, title, 20);
+                  HorizontalScrollView h = new HorizontalScrollView(this);
+                  LinearLayout cards = new LinearLayout(this);
+                  for (JSONObject m : list) {
+                      LinearLayout c = column();
+                      c.setPadding(dp(5), 0, dp(5), 0);
+                      image(c, m.optString("poster"), dp(110), dp(165));
+                      TextView t = new TextView(this);
+                      t.setText(m.optString("title")); t.setMaxLines(2); t.setGravity(Gravity.CENTER);
+                      c.addView(t, new LinearLayout.LayoutParams(dp(110), -2));
+                      c.setOnClickListener(v -> details(m));
+                      cards.addView(c);
+                  }
+                  h.addView(cards);
+                  p.addView(h);
+              }
+
+              void show(int n) {
+                  tab = n; inDetails = false;
+                  page.removeAllViews();
+                  if (n == 0) {
+                      if (movies.isEmpty()) { text(page, "No movies yet", 20); return; }
+                      JSONObject first = movies.get(0);
+                      image(page, first.optString("backdrop", first.optString("poster")), -1, dp(320));
+                      button("▶ Play", () -> play(first));
+                      button("ⓘ Info", () -> details(first));
+                      List<JSONObject> watched = new ArrayList<>();
+                      Map<String, List<JSONObject>> groups = new LinkedHashMap<>();
+                      for (JSONObject m : movies) {
+                          if (prefs.getLong("pos:" + id(m), 0) > 0) watched.add(m);
+                          String cat = m.optString("category", "Movies");
+                          if (!groups.containsKey(cat)) groups.put(cat, new ArrayList<>());
+                          groups.get(cat).add(m);
+                      }
+                      row(page, "Continue Watching", watched);
+                      for (String cat : groups.keySet()) row(page, cat, groups.get(cat));
+                  } else if (n == 1) {
+                      EditText q = new EditText(this);
+                      q.setHint("Search movies");
+                      LinearLayout results = column();
+                      page.addView(q); page.addView(results);
+                      q.addTextChangedListener(new TextWatcher() {
+                          public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                          public void afterTextChanged(Editable e) {}
+                          public void onTextChanged(CharSequence s, int a, int b, int c) {
+                              List<JSONObject> hit = new ArrayList<>();
+                              for (JSONObject m : movies)
+                                  if (m.optString("title").toLowerCase().contains(s.toString().toLowerCase())) hit.add(m);
+                              results.removeAllViews();
+                              row(results, "Results", hit);
+                          }
+                      });
+                  } else if (n == 2) {
+                      List<JSONObject> list = new ArrayList<>();
+                      for (JSONObject m : movies) if (set("favs", null).contains(id(m))) list.add(m);
+                      row(page, "My list", list);
+                  } else {
+                      EditText url = new EditText(this);
+                      url.setHint("GitHub repo.json link");
+                      page.addView(url);
+                      button("Add repo", () -> {
+                          Set<String> r = set("repos", DEFAULT);
+                          r.add(url.getText().toString().trim());
+                          prefs.edit().putStringSet("repos", r).apply();
+                          load();
+                      });
+                      for (String r : set("repos", DEFAULT)) {
+                          text(page, r, 14);
+                          button("Remove", () -> {
+                              Set<String> all = set("repos", DEFAULT);
+                              all.remove(r);
+                              prefs.edit().putStringSet("repos", all).apply();
+                              load();
+                          });
+                      }
+                  }
+              }
+
+              void details(JSONObject m) {
+                  inDetails = true;
+                  page.removeAllViews();
+                  image(page, m.optString("backdrop", m.optString("poster")), -1, dp(230));
+                  text(page, m.optString("title"), 26);
+                  text(page, m.optString("year") + "  " + m.optString("rating") + "  " + m.optString("duration"), 14);
+                  text(page, m.optString("description"), 16);
+                  button("▶ Play", () -> play(m));
+                  button("♡ My list", () -> {
+                      Set<String> f = set("favs", null);
+                      boolean added = f.add(id(m));
+                      if (!added) f.remove(id(m));
+                      prefs.edit().putStringSet("favs", f).apply();
+                      toast(added ? "Added" : "Removed");
+                  });
+                  button("⭳ Download", () -> {
+                      if (!id(m).contains(".mp4")) { toast("Only MP4 can be downloaded"); return; }
+                      DownloadManager.Request r = new DownloadManager.Request(Uri.parse(id(m)));
+                      r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                      if (Build.VERSION.SDK_INT >= 29)
+                          r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, Uri.parse(id(m)).getLastPathSegment());
+                      ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+                      toast("Download started");
+                  });
+              }
+              void play(JSONObject m) { startActivity(new Intent(this, PlayerActivity.class).putExtra("movie", m.toString())); }
+              @Override public void onBackPressed() { if (inDetails || tab != 0) show(inDetails ? tab : 0); else finish(); }
+          }
+          EOF
+
+          cat > $P/PlayerActivity.java <<'EOF'
+          package com.example.mycinema;
+
+          import android.app.*;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.widget.*;
+          import androidx.media3.common.*;
+          import androidx.media3.exoplayer.ExoPlayer;
+          import androidx.media3.ui.*;
+          import org.json.*;
+          import java.util.*;
+
+          public class PlayerActivity extends Activity {
+              ExoPlayer player;
+              JSONObject movie;
+              String key;
+              int source, size;
+              boolean locked;
+
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  try { movie = new JSONObject(getIntent().getStringExtra("movie")); } catch (JSONException e) { finish(); return; }
+                  key = "pos:" + MainActivity.id(movie);
+                  getWindow().addFlags(128);
+                  getWindow().getDecorView().setSystemUiVisibility(5894);
+                  player = new ExoPlayer.Builder(this).setSeekBackIncrementMs(10000).setSeekForwardIncrementMs(10000).build();
+                  PlayerView view = new PlayerView(this);
+                  view.setPlayer(player);
+                  view.setShowSubtitleButton(true);
+                  FrameLayout root = new FrameLayout(this);
+                  root.addView(view);
+                  LinearLayout bar = new LinearLayout(this);
+                  Button lock = new Button(this), resize = new Button(this), src = new Button(this);
+                  lock.setText("Lock"); resize.setText("Resize"); src.setText("Source");
+                  bar.addView(lock); bar.addView(resize); bar.addView(src);
+                  root.addView(bar, new FrameLayout.LayoutParams(-2, -2, 53));
+                  setContentView(root);
+                  view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) v -> { if (!locked) bar.setVisibility(v); });
+                  lock.setOnClickListener(v -> {
+                      locked = !locked;
+                      view.setUseController(!locked);
+                      lock.setText(locked ? "Unlock" : "Lock");
+                      resize.setVisibility(locked ? 8 : 0);
+                      src.setVisibility(locked ? 8 : 0);
+                  });
+                  int[] modes = {AspectRatioFrameLayout.RESIZE_MODE_FIT, AspectRatioFrameLayout.RESIZE_MODE_ZOOM, AspectRatioFrameLayout.RESIZE_MODE_FILL};
+                  resize.setOnClickListener(v -> view.setResizeMode(modes[++size % 3]));
+                  src.setOnClickListener(v -> {
+                      JSONArray a = movie.optJSONArray("sources");
+                      String[] names = new String[a.length()];
+                      for (int i = 0; i < a.length(); i++) names[i] = a.optJSONObject(i).optString("name", "Source " + (i + 1));
+                      new AlertDialog.Builder(this).setItems(names, (d, i) -> {
+                          long at = player.getCurrentPosition();
+                          source = i;
+                          start(at);
+                      }).show();
+                  });
+                  player.addListener(new Player.Listener() {
+                      @Override public void onPlayerError(PlaybackException e) {
+                          Toast.makeText(PlayerActivity.this, "This source failed. Try another.", Toast.LENGTH_LONG).show();
                       }
                   });
-                  web.setWebChromeClient(new WebChromeClient() {
-                      @Override
-                      public void onShowCustomView(View view, CustomViewCallback cb) {
-                          full = view;
-                          ((ViewGroup) getWindow().getDecorView()).addView(view);
-                          setRequestedOrientation(6);
-                      }
-                      @Override
-                      public void onHideCustomView() {
-                          ((ViewGroup) getWindow().getDecorView()).removeView(full);
-                          full = null;
-                          setRequestedOrientation(-1);
-                      }
-                      @Override
-                      public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
-                          picker = cb;
-                          Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType("*/*");
-                          startActivityForResult(i, 1);
-                          return true;
-                      }
-                  });
-                  web.loadUrl("https://appassets.androidplatform.net/assets/index.html");
+                  start(getSharedPreferences("app", 0).getLong(key, 0));
               }
-
-              @Override
-              protected void onActivityResult(int req, int res, Intent data) {
-                  if (picker != null) picker.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
-                  picker = null;
+              void start(long at) {
+                  List<MediaItem.SubtitleConfiguration> subs = new ArrayList<>();
+                  JSONArray a = movie.optJSONArray("subtitles");
+                  for (int i = 0; a != null && i < a.length(); i++) {
+                      String u = a.optJSONObject(i).optString("url");
+                      subs.add(new MediaItem.SubtitleConfiguration.Builder(Uri.parse(u))
+                          .setMimeType(u.endsWith(".vtt") ? MimeTypes.TEXT_VTT : MimeTypes.APPLICATION_SUBRIP)
+                          .setLabel(a.optJSONObject(i).optString("name")).setLanguage("und").build());
+                  }
+                  String url = movie.optJSONArray("sources").optJSONObject(source).optString("url");
+                  player.setMediaItem(new MediaItem.Builder().setUri(url).setSubtitleConfigurations(subs).build(), at);
+                  player.prepare();
+                  player.play();
               }
-
-              @Override
-              public void onBackPressed() {
-                  web.evaluateJavascript("(function(){var p=document.getElementById('player');"
-                      + "var b=p.style.display==='block'?document.getElementById('back'):document.getElementById('b');"
-                      + "if(b){b.click();return true}return false})()",
-                      r -> { if (!"true".equals(r)) finish(); });
+              @Override protected void onStop() {
+                  super.onStop();
+                  if (player == null) return;
+                  long pos = player.getPlaybackState() == Player.STATE_ENDED ? 0 : player.getCurrentPosition();
+                  getSharedPreferences("app", 0).edit().putLong(key, pos).apply();
+                  player.pause();
               }
+              @Override protected void onDestroy() { super.onDestroy(); if (player != null) player.release(); }
           }
           EOF
       - run: gradle assembleDebug
