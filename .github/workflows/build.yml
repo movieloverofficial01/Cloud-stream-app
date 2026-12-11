@@ -57,6 +57,7 @@ jobs:
 
           import android.app.*;
           import android.content.*;
+          import android.graphics.drawable.GradientDrawable;
           import android.net.Uri;
           import android.os.*;
           import android.text.*;
@@ -74,18 +75,24 @@ jobs:
               LinearLayout page;
               int tab = 0;
               boolean inDetails;
-              static class Repo { String url, name, desc, icon = ""; boolean failed; final List<JSONObject> items = new ArrayList<>(); }
+              static class Repo { String url, name, desc, icon = ""; boolean failed; final List<JSONObject> items = new ArrayList<>(), plugins = new ArrayList<>(); }
               final List<Repo> repoList = new ArrayList<>();
               Repo curRepo;
+              LinearLayout foot;
 
               @Override protected void onCreate(Bundle b) {
                   super.onCreate(b);
                   prefs = getSharedPreferences("app", 0);
                   LinearLayout root = column();
+                  root.setBackgroundColor(0xff000000);
                   ScrollView scroll = new ScrollView(this);
                   page = column();
                   scroll.addView(page);
                   root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+                  foot = column();
+                  foot.setBackgroundColor(0xff141414);
+                  foot.setPadding(dp(12), dp(8), dp(12), dp(8));
+                  root.addView(foot);
                   LinearLayout nav = new LinearLayout(this);
                   String[] names = {"Home", "Search", "Library", "Settings"};
                   for (int i = 0; i < 4; i++) {
@@ -114,16 +121,24 @@ jobs:
                           Repo repo = new Repo();
                           repo.url = r; repo.name = r; repo.desc = r;
                           try {
-                              String u = r.replace("//github.com/", "//raw.githubusercontent.com/").replace("/blob/", "/");
-                              String text = new Scanner(new URL(u).openStream(), "UTF-8").useDelimiter("\\A").next();
-                              JSONObject root = new JSONObject(text);
-                              repo.name = root.optString("name", r);
-                              repo.desc = root.optString("description", r);
-                              repo.icon = root.optString("icon", "");
-                              JSONArray a = root.getJSONArray("items");
-                              for (int i = 0; i < a.length(); i++) {
-                                  JSONObject m = a.getJSONObject(i);
-                                  if (m.has("title") && m.optJSONArray("sources") != null && m.getJSONArray("sources").length() > 0) { found.add(m); repo.items.add(m); }
+                              String text = fetch(r).trim();
+                              if (text.startsWith("[")) {
+                                  addPlugins(repo, new JSONArray(text));
+                              } else {
+                                  JSONObject root = new JSONObject(text);
+                                  repo.name = root.optString("name", r);
+                                  repo.desc = root.optString("description", r);
+                                  repo.icon = root.optString("iconUrl", root.optString("icon", ""));
+                                  JSONArray a = root.optJSONArray("items");
+                                  JSONArray lists = root.optJSONArray("pluginLists");
+                                  if (a == null && lists == null) throw new Exception("unknown format");
+                                  for (int i = 0; a != null && i < a.length(); i++) {
+                                      JSONObject m = a.getJSONObject(i);
+                                      if (m.has("title") && m.optJSONArray("sources") != null && m.getJSONArray("sources").length() > 0) { found.add(m); repo.items.add(m); }
+                                  }
+                                  for (int i = 0; lists != null && i < lists.length(); i++) {
+                                      try { addPlugins(repo, new JSONArray(fetch(lists.getString(i)))); } catch (Exception e) { }
+                                  }
                               }
                           } catch (Exception e) { failed++; repo.failed = true; }
                           loaded.add(repo);
@@ -188,6 +203,7 @@ jobs:
               void show(int n) {
                   tab = n; inDetails = false;
                   page.removeAllViews();
+                  foot.removeAllViews();
                   if (n == 0) {
                       if (movies.isEmpty()) { text(page, "No movies yet", 20); return; }
                       JSONObject first = movies.get(0);
@@ -231,16 +247,105 @@ jobs:
                   }
               }
 
-              void stats(ViewGroup p) {
-                  int total = movies.size(), added = 0;
-                  Set<String> f = set("favs", null);
-                  for (JSONObject m : movies) if (f.contains(id(m))) added++;
-                  text(p, "Library", 20);
-                  ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-                  pb.setMax(Math.max(total, 1));
-                  pb.setProgress(added);
-                  p.addView(pb, new LinearLayout.LayoutParams(-1, -2));
-                  text(p, "In My list: " + added + "      Not added: " + (total - added), 14);
+              static String fetch(String r) throws Exception {
+                  String u = r.replace("//github.com/", "//raw.githubusercontent.com/").replace("/blob/", "/");
+                  java.net.HttpURLConnection c = (java.net.HttpURLConnection) new URL(u).openConnection();
+                  c.setConnectTimeout(15000); c.setReadTimeout(20000); c.setInstanceFollowRedirects(true);
+                  c.setRequestProperty("User-Agent", "Mozilla/5.0");
+                  try (Scanner sc = new Scanner(c.getInputStream(), "UTF-8")) { sc.useDelimiter("\\A"); return sc.hasNext() ? sc.next() : ""; }
+              }
+              static void addPlugins(Repo repo, JSONArray a) {
+                  for (int i = 0; i < a.length(); i++) {
+                      JSONObject p = a.optJSONObject(i);
+                      if (p != null && p.has("url") && p.has("name")) repo.plugins.add(p);
+                  }
+              }
+
+              String lang(String c) {
+                  if (c == null || c.isEmpty() || c.equals("none") || c.equals("multi")) return "🌐 Multi";
+                  String[][] f = {{"en","🇬🇧"},{"hi","🇮🇳"},{"bn","🇧🇩"},{"ta","🇮🇳"},{"te","🇮🇳"},{"ml","🇮🇳"},{"kn","🇮🇳"},{"mr","🇮🇳"},{"ur","🇵🇰"},{"ar","🇸🇦"},{"es","🇪🇸"},{"fr","🇫🇷"},{"de","🇩🇪"},{"it","🇮🇹"},{"pt","🇧🇷"},{"ru","🇷🇺"},{"tr","🇹🇷"},{"id","🇮🇩"},{"ja","🇯🇵"},{"ko","🇰🇷"},{"zh","🇨🇳"},{"th","🇹🇭"},{"vi","🇻🇳"},{"pl","🇵🇱"},{"nl","🇳🇱"}};
+                  String flag = "🌐";
+                  for (String[] x : f) if (x[0].equalsIgnoreCase(c)) flag = x[1];
+                  String name = new Locale(c).getDisplayLanguage(Locale.ENGLISH);
+                  return flag + " " + (name.isEmpty() ? c : name);
+              }
+              List<String> tags(JSONObject p) {
+                  List<String> t = new ArrayList<>();
+                  String l = lang(p.optString("language", ""));
+                  t.add(l.substring(l.indexOf(' ') + 1));
+                  JSONArray tv = p.optJSONArray("tvTypes");
+                  for (int i = 0; tv != null && i < tv.length(); i++) t.add(tv.optString(i));
+                  return t;
+              }
+
+              GradientDrawable shape(int color, int radius) {
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(color); g.setCornerRadius(radius);
+                  return g;
+              }
+              EditText search(String hint) {
+                  EditText q = new EditText(this);
+                  q.setHint(hint); q.setSingleLine(true);
+                  q.setBackground(shape(0xff141414, dp(28)));
+                  q.setPadding(dp(20), dp(14), dp(20), dp(14));
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                  lp.setMargins(dp(12), dp(8), dp(12), dp(8));
+                  q.setLayoutParams(lp);
+                  return q;
+              }
+              TextView chip(String s) {
+                  TextView t = new TextView(this);
+                  t.setText(s); t.setTextColor(0xff000000); t.setTextSize(16);
+                  t.setBackground(shape(0xffe8e9ee, dp(14)));
+                  t.setPadding(dp(18), dp(12), dp(18), dp(12));
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+                  lp.setMargins(dp(4), 0, dp(4), 0);
+                  t.setLayoutParams(lp);
+                  return t;
+              }
+              Button circle(String s) {
+                  Button b = new Button(this);
+                  b.setText(s); b.setTextSize(20); b.setAllCaps(false);
+                  b.setPadding(0, 0, 0, 0);
+                  b.setMinWidth(0); b.setMinimumWidth(0); b.setMinHeight(0); b.setMinimumHeight(0);
+                  b.setStateListAnimator(null);
+                  GradientDrawable g = new GradientDrawable();
+                  g.setShape(GradientDrawable.OVAL); g.setStroke(dp(2), 0xffe8e9ee); g.setColor(0);
+                  b.setBackground(g);
+                  b.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+                  return b;
+              }
+              LinearLayout rowBox() {
+                  LinearLayout l = new LinearLayout(this);
+                  l.setGravity(Gravity.CENTER_VERTICAL);
+                  l.setPadding(dp(12), dp(12), dp(12), dp(12));
+                  return l;
+              }
+              void gray(ViewGroup p, String s, int size) {
+                  TextView t = new TextView(this);
+                  t.setText(s); t.setTextSize(size); t.setTextColor(0xff9a9ba5); t.setMaxLines(2);
+                  t.setEllipsize(TextUtils.TruncateAt.END);
+                  t.setPadding(dp(12), dp(2), dp(12), dp(2));
+                  p.addView(t);
+              }
+              View seg(int color) { View x = new View(this); x.setBackgroundColor(color); return x; }
+
+              void stats() {
+                  foot.removeAllViews();
+                  if (tab != 3 || inDetails) return;
+                  Set<String> d = set("dl", null), f = set("favs", null);
+                  int tot = 0, got = 0, inList = 0;
+                  for (Repo r : repoList) for (JSONObject p : r.plugins) { tot++; if (d.contains(p.optString("url"))) got++; }
+                  for (JSONObject m : movies) if (f.contains(id(m))) inList++;
+                  text(foot, "Extensions", 20);
+                  LinearLayout bar = new LinearLayout(this);
+                  bar.addView(seg(0xffe8e9ee), new LinearLayout.LayoutParams(0, dp(12), got));
+                  bar.addView(seg(0xff9a9ea5), new LinearLayout.LayoutParams(0, dp(12), tot == 0 ? 1 : tot - got));
+                  LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
+                  bp.setMargins(dp(12), dp(4), dp(12), dp(4));
+                  foot.addView(bar, bp);
+                  text(foot, "Downloaded: " + got + "     Not downloaded: " + (tot - got), 14);
+                  if (!movies.isEmpty()) text(foot, "My list: " + inList + "/" + movies.size(), 14);
               }
 
               void addDialog() {
@@ -259,8 +364,7 @@ jobs:
 
               void extensions() {
                   text(page, "Extensions", 26);
-                  EditText q = new EditText(this);
-                  q.setHint("Search...");
+                  EditText q = search("Search...");
                   LinearLayout list = column();
                   page.addView(q); page.addView(list);
                   q.addTextChangedListener(new TextWatcher() {
@@ -269,30 +373,35 @@ jobs:
                       public void onTextChanged(CharSequence s, int a, int b, int c) { drawRepos(list, s.toString()); }
                   });
                   drawRepos(list, "");
-                  button("＋ Add repository", () -> addDialog());
-                  stats(page);
+                  Button add = new Button(this);
+                  add.setText("＋ Add repository");
+                  add.setOnClickListener(v -> addDialog());
+                  page.addView(add);
+                  stats();
               }
 
               void drawRepos(LinearLayout list, String q) {
                   list.removeAllViews();
-                  Set<String> f = set("favs", null);
+                  Set<String> f = set("favs", null), d = set("dl", null);
                   for (Repo r : repoList) {
                       if (!r.name.toLowerCase().contains(q.toLowerCase())) continue;
                       int added = 0;
                       for (JSONObject m : r.items) if (f.contains(id(m))) added++;
-                      LinearLayout line = new LinearLayout(this);
-                      line.setGravity(Gravity.CENTER_VERTICAL);
-                      line.setPadding(dp(12), dp(10), dp(12), dp(10));
-                      image(line, r.icon, dp(44), dp(44));
+                      int got = 0;
+                      for (JSONObject p : r.plugins) if (d.contains(p.optString("url"))) got++;
+                      LinearLayout line = rowBox();
+                      image(line, r.icon.replace("%size%", "128"), dp(44), dp(44));
                       LinearLayout info = column();
-                      text(info, r.name, 18);
-                      text(info, r.failed ? "Could not load" : "In list: " + added + "/" + r.items.size(), 13);
-                      text(info, r.desc, 13);
+                      info.setPadding(dp(8), 0, dp(8), 0);
+                      text(info, r.name, 20);
+                      String sub = r.failed ? "Could not load" : !r.plugins.isEmpty() ? "Downloaded: " + got + "/" + r.plugins.size() : "In list: " + added + "/" + r.items.size();
+                      text(info, sub, 14);
+                      gray(info, r.desc, 14);
                       line.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
                       Button del = new Button(this);
-                      del.setText("🗑");
+                      del.setText("🗑"); del.setBackgroundColor(0);
                       del.setOnClickListener(v -> new AlertDialog.Builder(this).setMessage("Remove " + r.name + "?")
-                          .setPositiveButton("Remove", (d, w) -> {
+                          .setPositiveButton("Remove", (dd, w) -> {
                               Set<String> all = set("repos", DEFAULT);
                               all.remove(r.url);
                               prefs.edit().putStringSet("repos", all).apply();
@@ -305,41 +414,46 @@ jobs:
               }
 
               void repoScreen() {
+                  final boolean plug = !curRepo.plugins.isEmpty();
                   Button back = new Button(this);
-                  back.setText("← " + curRepo.name);
+                  back.setText("←  " + curRepo.name);
+                  back.setAllCaps(false); back.setTextSize(22); back.setBackgroundColor(0);
+                  back.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
                   back.setOnClickListener(v -> { curRepo = null; show(3); });
-                  page.addView(back);
-                  EditText q = new EditText(this);
-                  q.setHint("Search...");
+                  page.addView(back, new LinearLayout.LayoutParams(-1, -2));
+                  EditText q = search("Search...");
                   page.addView(q);
                   LinkedHashSet<String> cats = new LinkedHashSet<>();
-                  for (JSONObject m : curRepo.items) {
-                      cats.add(m.optString("category", "Movies"));
-                      JSONArray g = m.optJSONArray("genres");
-                      for (int i = 0; g != null && i < g.length(); i++) cats.add(g.optString(i));
+                  if (plug) {
+                      for (JSONObject p : curRepo.plugins) cats.addAll(tags(p));
+                  } else {
+                      for (JSONObject m : curRepo.items) {
+                          cats.add(m.optString("category", "Movies"));
+                          JSONArray g = m.optJSONArray("genres");
+                          for (int i = 0; g != null && i < g.length(); i++) cats.add(g.optString(i));
+                      }
                   }
                   HorizontalScrollView hs = new HorizontalScrollView(this);
+                  hs.setHorizontalScrollBarEnabled(false);
                   LinearLayout chips = new LinearLayout(this);
+                  chips.setPadding(dp(8), dp(4), dp(8), dp(8));
                   hs.addView(chips);
                   page.addView(hs);
                   LinearLayout list = column();
-                  LinearLayout st = column();
-                  page.addView(list); page.addView(st);
+                  page.addView(list);
                   String[] state = {"", ""};
-                  Runnable refresh = () -> { st.removeAllViews(); stats(st); };
-                  Runnable draw = () -> { drawItems(list, state[0], state[1], refresh); refresh.run(); };
+                  Runnable draw = () -> { if (plug) drawPlugins(list, state[0], state[1]); else drawItems(list, state[0], state[1]); stats(); };
                   for (String c : cats) {
-                      Button b = new Button(this);
-                      b.setText(c);
-                      b.setOnClickListener(v -> {
+                      TextView t = chip(c);
+                      t.setOnClickListener(v -> {
                           state[1] = state[1].equals(c) ? "" : c;
                           for (int i = 0; i < chips.getChildCount(); i++) {
-                              boolean on = state[1].isEmpty() || ((Button) chips.getChildAt(i)).getText().toString().equals(state[1]);
+                              boolean on = state[1].isEmpty() || ((TextView) chips.getChildAt(i)).getText().toString().equals(state[1]);
                               chips.getChildAt(i).setAlpha(on ? 1f : 0.4f);
                           }
                           draw.run();
                       });
-                      chips.addView(b);
+                      chips.addView(t);
                   }
                   q.addTextChangedListener(new TextWatcher() {
                       public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
@@ -349,7 +463,54 @@ jobs:
                   draw.run();
               }
 
-              void drawItems(LinearLayout list, String q, String chip, Runnable after) {
+              void drawPlugins(LinearLayout list, String q, String chip) {
+                  list.removeAllViews();
+                  Set<String> dl = set("dl", null);
+                  for (JSONObject p : curRepo.plugins) {
+                      String name = p.optString("name");
+                      if (!name.toLowerCase().contains(q)) continue;
+                      if (!chip.isEmpty() && !tags(p).contains(chip)) continue;
+                      LinearLayout line = rowBox();
+                      image(line, p.optString("iconUrl").replace("%size%", "128"), dp(44), dp(44));
+                      LinearLayout info = column();
+                      info.setPadding(dp(8), 0, dp(8), 0);
+                      text(info, name, 20);
+                      StringBuilder meta = new StringBuilder(lang(p.optString("language", "")));
+                      if (p.has("version")) meta.append("   v").append(p.optInt("version"));
+                      long bytes = p.optLong("fileSize", 0);
+                      if (bytes > 0) meta.append("   ").append(bytes / 1000).append(" kB");
+                      text(info, meta.toString(), 14);
+                      gray(info, p.optString("description"), 14);
+                      line.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+                      Button b = circle(dl.contains(p.optString("url")) ? "✓" : "⭳");
+                      b.setOnClickListener(v -> toggleDownload(p, b));
+                      line.addView(b);
+                      list.addView(line);
+                  }
+              }
+
+              void toggleDownload(JSONObject p, Button b) {
+                  String key = p.optString("url");
+                  Set<String> s = set("dl", null);
+                  if (s.contains(key)) {
+                      s.remove(key);
+                      toast("Removed");
+                  } else {
+                      try {
+                          DownloadManager.Request r = new DownloadManager.Request(Uri.parse(key));
+                          r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                          r.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, p.optString("internalName", p.optString("name")) + ".cs3");
+                          ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+                          s.add(key);
+                          toast("Downloading...");
+                      } catch (Exception e) { toast("Download failed"); return; }
+                  }
+                  prefs.edit().putStringSet("dl", s).apply();
+                  b.setText(s.contains(key) ? "✓" : "⭳");
+                  stats();
+              }
+
+              void drawItems(LinearLayout list, String q, String chip) {
                   list.removeAllViews();
                   Set<String> f = set("favs", null);
                   for (JSONObject m : curRepo.items) {
@@ -358,29 +519,27 @@ jobs:
                       List<String> names = new ArrayList<>();
                       for (int i = 0; g != null && i < g.length(); i++) names.add(g.optString(i));
                       if (!chip.isEmpty() && !chip.equals(m.optString("category", "Movies")) && !names.contains(chip)) continue;
-                      LinearLayout line = new LinearLayout(this);
-                      line.setGravity(Gravity.CENTER_VERTICAL);
-                      line.setPadding(dp(12), dp(10), dp(12), dp(10));
+                      LinearLayout line = rowBox();
                       image(line, m.optString("poster"), dp(48), dp(72));
                       LinearLayout info = column();
-                      text(info, m.optString("title"), 18);
+                      info.setPadding(dp(8), 0, dp(8), 0);
+                      text(info, m.optString("title"), 20);
                       List<String> bits = new ArrayList<>();
                       if (!m.optString("year").isEmpty()) bits.add(m.optString("year"));
                       if (!names.isEmpty()) bits.add(TextUtils.join(", ", names));
                       int n = m.optJSONArray("sources").length();
                       bits.add(n + (n > 1 ? " sources" : " source"));
-                      text(info, TextUtils.join(" · ", bits), 13);
-                      text(info, m.optString("description"), 13);
+                      text(info, TextUtils.join(" · ", bits), 14);
+                      gray(info, m.optString("description"), 14);
                       line.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
                       String key = id(m);
-                      Button add = new Button(this);
-                      add.setText(f.contains(key) ? "✓" : "⭳");
+                      Button add = circle(f.contains(key) ? "✓" : "⭳");
                       add.setOnClickListener(v -> {
                           Set<String> s = set("favs", null);
                           if (!s.add(key)) s.remove(key);
                           prefs.edit().putStringSet("favs", s).apply();
                           add.setText(s.contains(key) ? "✓" : "⭳");
-                          after.run();
+                          stats();
                       });
                       line.addView(add);
                       line.setOnClickListener(v -> details(m));
@@ -391,6 +550,7 @@ jobs:
               void details(JSONObject m) {
                   inDetails = true;
                   page.removeAllViews();
+                  foot.removeAllViews();
                   image(page, m.optString("backdrop", m.optString("poster")), -1, dp(230));
                   text(page, m.optString("title"), 26);
                   text(page, m.optString("year") + "  " + m.optString("rating") + "  " + m.optString("duration"), 14);
