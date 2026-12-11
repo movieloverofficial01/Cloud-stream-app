@@ -44,13 +44,14 @@ jobs:
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET"/>
-            <application android:label="My Cinema" android:theme="@android:style/Theme.Material.NoActionBar">
+            <application android:label="My Cinema" android:usesCleartextTraffic="true" android:theme="@android:style/Theme.Material.NoActionBar">
               <activity android:name=".MainActivity" android:exported="true">
                 <intent-filter>
                   <action android:name="android.intent.action.MAIN"/>
                   <category android:name="android.intent.category.LAUNCHER"/>
                 </intent-filter>
               </activity>
+              <activity android:name=".BrowserActivity" android:configChanges="orientation|screenSize|keyboardHidden"/>
               <activity android:name=".PlayerActivity" android:screenOrientation="sensorLandscape"
                   android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"/>
             </application>
@@ -381,6 +382,7 @@ jobs:
                   foot.visibility = View.GONE
                   when {
                       n == 0 -> {
+                          button("🌐 Browser") { startActivity(Intent(this, BrowserActivity::class.java)) }
                           if (movies.isEmpty()) { text(page, "No movies yet", 20); return }
                           val first = movies[0]
                           image(page, first.optString("backdrop", first.optString("poster")), -1, dp(320))
@@ -688,6 +690,9 @@ jobs:
           import android.widget.FrameLayout
           import android.widget.LinearLayout
           import android.widget.Toast
+          import androidx.media3.datasource.DefaultDataSource
+          import androidx.media3.datasource.DefaultHttpDataSource
+          import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
           import androidx.media3.common.MediaItem
           import androidx.media3.common.MimeTypes
           import androidx.media3.common.PlaybackException
@@ -704,6 +709,7 @@ jobs:
               private var source = 0
               private var size = 0
               private var locked = false
+              private val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
 
               @Suppress("DEPRECATION")
               override fun onCreate(b: Bundle?) {
@@ -715,7 +721,7 @@ jobs:
                   window.addFlags(128)
                   window.decorView.systemUiVisibility = 5894
 
-                  val p = ExoPlayer.Builder(this).setSeekBackIncrementMs(10000).setSeekForwardIncrementMs(10000).build()
+                  val p = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))).setSeekBackIncrementMs(10000).setSeekForwardIncrementMs(10000).build()
                   player = p
                   val view = PlayerView(this)
                   view.player = p
@@ -785,8 +791,23 @@ jobs:
                               .setLabel(o.optString("name")).setLanguage("und").build()
                       )
                   }
-                  val url = movie.optJSONArray("sources")!!.optJSONObject(source)!!.optString("url")
-                  p.setMediaItem(MediaItem.Builder().setUri(url).setSubtitleConfigurations(subs).build(), at)
+                  val so = movie.optJSONArray("sources")!!.optJSONObject(source)!!
+                  val url = so.optString("url")
+                  val hd = so.optJSONObject("headers")
+                  val map = HashMap<String, String>()
+                  var ua: String? = null
+                  if (hd != null) for (k in hd.keys()) {
+                      val hv = hd.optString(k)
+                      if (k.equals("User-Agent", true)) ua = hv else map[k] = hv
+                  }
+                  http.setDefaultRequestProperties(map)
+                  http.setUserAgent(ua)
+                  val mb = MediaItem.Builder().setUri(url).setSubtitleConfigurations(subs)
+                  when (so.optString("type")) {
+                      "hls" -> mb.setMimeType(MimeTypes.APPLICATION_M3U8)
+                      "dash" -> mb.setMimeType(MimeTypes.APPLICATION_MPD)
+                  }
+                  p.setMediaItem(mb.build(), at)
                   p.prepare()
                   p.play()
               }
@@ -802,6 +823,233 @@ jobs:
               override fun onDestroy() {
                   super.onDestroy()
                   player?.release()
+              }
+          }
+          EOF
+
+          cat > $P/BrowserActivity.kt <<'EOF'
+          package com.example.mycinema
+
+          import android.app.Activity
+          import android.app.AlertDialog
+          import android.content.Intent
+          import android.graphics.Bitmap
+          import android.net.Uri
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.inputmethod.EditorInfo
+          import android.webkit.CookieManager
+          import android.webkit.WebResourceRequest
+          import android.webkit.WebResourceResponse
+          import android.webkit.WebSettings
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.Toast
+          import org.json.JSONArray
+          import org.json.JSONObject
+
+          class BrowserActivity : Activity() {
+              private lateinit var web: WebView
+              private lateinit var addr: EditText
+              private lateinit var playBtn: Button
+              private val found = LinkedHashMap<String, String>()
+              private val ui = Handler(Looper.getMainLooper())
+
+              private fun isMedia(u: String): Boolean {
+                  val low = u.lowercase()
+                  if (low.contains(".m3u8") || low.contains(".mpd")) return true
+                  val path = low.substringBefore('?').substringBefore('#')
+                  return listOf(".mp4", ".mkv", ".webm", ".mov", ".m4v").any { path.endsWith(it) }
+              }
+
+              private fun kindOf(u: String): String {
+                  val low = u.lowercase()
+                  return if (low.contains(".m3u8")) "hls" else if (low.contains(".mpd")) "dash" else "video"
+              }
+
+              private fun label(u: String): String {
+                  val k = kindOf(u).uppercase()
+                  val uri = Uri.parse(u)
+                  val last = uri.lastPathSegment ?: ""
+                  return k + " · " + (uri.host ?: "") + " · " + last
+              }
+
+              private fun add(u: String, ref: String) {
+                  if (found.containsKey(u)) return
+                  found[u] = if (ref.isNotEmpty()) ref else (web.url ?: "")
+                  playBtn.text = "▶ Play (" + found.size + ")"
+              }
+
+              private val poll = object : Runnable {
+                  override fun run() {
+                      val js = "(function(){var r=[];document.querySelectorAll('video,source').forEach(function(e){var s=e.currentSrc||e.src;if(s&&s.indexOf('http')==0)r.push(s)});return JSON.stringify(r)})()"
+                      web.evaluateJavascript(js) { res ->
+                          try {
+                              if (res != null && res != "null") {
+                                  val inner = JSONArray("[" + res + "]").getString(0)
+                                  val arr = JSONArray(inner)
+                                  for (i in 0 until arr.length()) add(arr.getString(i), web.url ?: "")
+                              }
+                          } catch (e: Exception) { }
+                      }
+                      ui.postDelayed(this, 2000)
+                  }
+              }
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  val root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.setBackgroundColor(0xff000000.toInt())
+
+                  val top = LinearLayout(this)
+                  val back = Button(this)
+                  back.text = "←"
+                  addr = EditText(this)
+                  addr.hint = "Website or video link"
+                  addr.setSingleLine(true)
+                  addr.imeOptions = EditorInfo.IME_ACTION_GO
+                  val go = Button(this)
+                  go.text = "Go"
+                  top.addView(back)
+                  top.addView(addr, LinearLayout.LayoutParams(0, -2, 1f))
+                  top.addView(go)
+                  root.addView(top)
+
+                  web = WebView(this)
+                  root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+
+                  playBtn = Button(this)
+                  playBtn.text = "▶ Play (0)"
+                  root.addView(playBtn)
+                  setContentView(root)
+
+                  val s = web.settings
+                  s.javaScriptEnabled = true
+                  s.domStorageEnabled = true
+                  s.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                  s.setSupportMultipleWindows(false)
+                  s.javaScriptCanOpenWindowsAutomatically = false
+                  CookieManager.getInstance().setAcceptCookie(true)
+                  CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+
+                  web.webViewClient = object : WebViewClient() {
+                      override fun shouldInterceptRequest(v: WebView?, r: WebResourceRequest?): WebResourceResponse? {
+                          if (r != null) {
+                              val u = r.url.toString()
+                              if (isMedia(u)) {
+                                  val ref = r.requestHeaders?.get("Referer") ?: ""
+                                  runOnUiThread { add(u, ref) }
+                              }
+                          }
+                          return null
+                      }
+
+                      override fun shouldOverrideUrlLoading(v: WebView?, r: WebResourceRequest?): Boolean {
+                          val sc = r?.url?.scheme ?: ""
+                          return sc != "http" && sc != "https"
+                      }
+
+                      override fun onPageStarted(v: WebView?, url: String?, f: Bitmap?) {
+                          found.clear()
+                          playBtn.text = "▶ Play (0)"
+                          if (url != null && url.startsWith("http")) addr.setText(url)
+                      }
+                  }
+
+                  back.setOnClickListener { goBack() }
+                  go.setOnClickListener { open(addr.text.toString()) }
+                  addr.setOnEditorActionListener { _, _, _ -> open(addr.text.toString()); true }
+                  playBtn.setOnClickListener {
+                      if (found.isEmpty()) {
+                          Toast.makeText(this, "Open a video page and press play inside it first", Toast.LENGTH_LONG).show()
+                      } else {
+                          val urls = found.keys.toList().asReversed()
+                          val names = Array(urls.size) { i -> label(urls[i]) }
+                          AlertDialog.Builder(this).setTitle("Pick video").setItems(names) { _, i -> launch(urls, i) }.show()
+                      }
+                  }
+
+                  val hint = "<html><body style='background:#000;color:#bbb;font-family:sans-serif;padding:24px'>" +
+                      "<h3>Browser</h3><p>1. Type a website above and press Go.</p>" +
+                      "<p>2. Open the movie page and press play.</p>" +
+                      "<p>3. When a video is found, the Play button below shows a number. Tap it to watch in the player.</p></body></html>"
+                  web.loadDataWithBaseURL(null, hint, "text/html", "utf-8", null)
+                  ui.postDelayed(poll, 2000)
+              }
+
+              private fun open(text: String) {
+                  var t = text.trim()
+                  if (t.isEmpty()) return
+                  if (!t.startsWith("http://") && !t.startsWith("https://")) {
+                      t = if (t.contains(".") && !t.contains(" ")) "https://" + t else "https://www.google.com/search?q=" + Uri.encode(t)
+                  }
+                  found.clear()
+                  playBtn.text = "▶ Play (0)"
+                  if (isMedia(t)) {
+                      found[t] = ""
+                      launch(listOf(t), 0)
+                      return
+                  }
+                  web.loadUrl(t)
+              }
+
+              private fun launch(urls: List<String>, first: Int) {
+                  val ua = web.settings.userAgentString
+                  val order = (listOf(urls[first]) + urls.filterIndexed { i, _ -> i != first }).take(15)
+                  val src = JSONArray()
+                  for (u in order) {
+                      val o = JSONObject()
+                      o.put("name", label(u))
+                      o.put("url", u)
+                      o.put("type", kindOf(u))
+                      val h = JSONObject()
+                      val ref = found[u] ?: ""
+                      if (ref.isNotEmpty()) {
+                          h.put("Referer", ref)
+                          val ru = Uri.parse(ref)
+                          if (ru.scheme != null && ru.host != null) h.put("Origin", ru.scheme + "://" + ru.host)
+                      }
+                      h.put("User-Agent", ua)
+                      val ck = CookieManager.getInstance().getCookie(u)
+                      if (!ck.isNullOrEmpty()) h.put("Cookie", ck)
+                      o.put("headers", h)
+                      src.put(o)
+                  }
+                  val m = JSONObject()
+                  val t = web.title
+                  m.put("title", if (t.isNullOrBlank()) "Browser video" else t)
+                  m.put("sources", src)
+                  startActivity(Intent(this, PlayerActivity::class.java).putExtra("movie", m.toString()))
+              }
+
+              private fun goBack() {
+                  if (web.canGoBack()) web.goBack() else finish()
+              }
+
+              @Suppress("DEPRECATION")
+              override fun onBackPressed() {
+                  goBack()
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  web.onResume()
+              }
+
+              override fun onPause() {
+                  super.onPause()
+                  web.onPause()
+              }
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  ui.removeCallbacks(poll)
+                  web.destroy()
               }
           }
           EOF
