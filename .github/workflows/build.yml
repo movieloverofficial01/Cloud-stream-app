@@ -74,6 +74,9 @@ jobs:
               LinearLayout page;
               int tab = 0;
               boolean inDetails;
+              static class Repo { String url, name, desc, icon = ""; boolean failed; final List<JSONObject> items = new ArrayList<>(); }
+              final List<Repo> repoList = new ArrayList<>();
+              Repo curRepo;
 
               @Override protected void onCreate(Bundle b) {
                   super.onCreate(b);
@@ -89,7 +92,7 @@ jobs:
                       final int n = i;
                       Button btn = new Button(this);
                       btn.setText(names[i]);
-                      btn.setOnClickListener(v -> show(n));
+                      btn.setOnClickListener(v -> { curRepo = null; show(n); });
                       nav.addView(btn, new LinearLayout.LayoutParams(0, -2, 1));
                   }
                   root.addView(nav);
@@ -105,24 +108,39 @@ jobs:
                   Set<String> repos = set("repos", DEFAULT);
                   new Thread(() -> {
                       List<JSONObject> found = new ArrayList<>();
+                      List<Repo> loaded = new ArrayList<>();
                       int failed = 0;
                       for (String r : repos) {
+                          Repo repo = new Repo();
+                          repo.url = r; repo.name = r; repo.desc = r;
                           try {
                               String u = r.replace("//github.com/", "//raw.githubusercontent.com/").replace("/blob/", "/");
                               String text = new Scanner(new URL(u).openStream(), "UTF-8").useDelimiter("\\A").next();
-                              JSONArray a = new JSONObject(text).getJSONArray("items");
+                              JSONObject root = new JSONObject(text);
+                              repo.name = root.optString("name", r);
+                              repo.desc = root.optString("description", r);
+                              repo.icon = root.optString("icon", "");
+                              JSONArray a = root.getJSONArray("items");
                               for (int i = 0; i < a.length(); i++) {
                                   JSONObject m = a.getJSONObject(i);
-                                  if (m.has("title") && m.optJSONArray("sources") != null && m.getJSONArray("sources").length() > 0) found.add(m);
+                                  if (m.has("title") && m.optJSONArray("sources") != null && m.getJSONArray("sources").length() > 0) { found.add(m); repo.items.add(m); }
                               }
-                          } catch (Exception e) { failed++; }
+                          } catch (Exception e) { failed++; repo.failed = true; }
+                          loaded.add(repo);
                       }
                       final int bad = failed;
                       runOnUiThread(() -> {
                           movies.clear();
                           movies.addAll(found);
+                          repoList.clear();
+                          repoList.addAll(loaded);
+                          if (curRepo != null) {
+                              Repo keep = null;
+                              for (Repo x : loaded) if (x.url.equals(curRepo.url) && !x.failed) keep = x;
+                              curRepo = keep;
+                          }
                           if (bad > 0) toast(bad + " repo could not load");
-                          show(0);
+                          show(tab == 3 ? 3 : 0);
                       });
                   }).start();
               }
@@ -206,25 +224,167 @@ jobs:
                       List<JSONObject> list = new ArrayList<>();
                       for (JSONObject m : movies) if (set("favs", null).contains(id(m))) list.add(m);
                       row(page, "My list", list);
+                  } else if (curRepo != null) {
+                      repoScreen();
                   } else {
-                      EditText url = new EditText(this);
-                      url.setHint("GitHub repo.json link");
-                      page.addView(url);
-                      button("Add repo", () -> {
+                      extensions();
+                  }
+              }
+
+              void stats(ViewGroup p) {
+                  int total = movies.size(), added = 0;
+                  Set<String> f = set("favs", null);
+                  for (JSONObject m : movies) if (f.contains(id(m))) added++;
+                  text(p, "Library", 20);
+                  ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                  pb.setMax(Math.max(total, 1));
+                  pb.setProgress(added);
+                  p.addView(pb, new LinearLayout.LayoutParams(-1, -2));
+                  text(p, "In My list: " + added + "      Not added: " + (total - added), 14);
+              }
+
+              void addDialog() {
+                  EditText url = new EditText(this);
+                  url.setHint("GitHub repo.json link");
+                  new AlertDialog.Builder(this).setTitle("Add repository").setView(url)
+                      .setPositiveButton("Add", (d, w) -> {
+                          String u = url.getText().toString().trim();
+                          if (u.isEmpty()) return;
                           Set<String> r = set("repos", DEFAULT);
-                          r.add(url.getText().toString().trim());
+                          r.add(u);
                           prefs.edit().putStringSet("repos", r).apply();
                           load();
-                      });
-                      for (String r : set("repos", DEFAULT)) {
-                          text(page, r, 14);
-                          button("Remove", () -> {
+                      }).setNegativeButton("Cancel", null).show();
+              }
+
+              void extensions() {
+                  text(page, "Extensions", 26);
+                  EditText q = new EditText(this);
+                  q.setHint("Search...");
+                  LinearLayout list = column();
+                  page.addView(q); page.addView(list);
+                  q.addTextChangedListener(new TextWatcher() {
+                      public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                      public void afterTextChanged(Editable e) {}
+                      public void onTextChanged(CharSequence s, int a, int b, int c) { drawRepos(list, s.toString()); }
+                  });
+                  drawRepos(list, "");
+                  button("＋ Add repository", () -> addDialog());
+                  stats(page);
+              }
+
+              void drawRepos(LinearLayout list, String q) {
+                  list.removeAllViews();
+                  Set<String> f = set("favs", null);
+                  for (Repo r : repoList) {
+                      if (!r.name.toLowerCase().contains(q.toLowerCase())) continue;
+                      int added = 0;
+                      for (JSONObject m : r.items) if (f.contains(id(m))) added++;
+                      LinearLayout line = new LinearLayout(this);
+                      line.setGravity(Gravity.CENTER_VERTICAL);
+                      line.setPadding(dp(12), dp(10), dp(12), dp(10));
+                      image(line, r.icon, dp(44), dp(44));
+                      LinearLayout info = column();
+                      text(info, r.name, 18);
+                      text(info, r.failed ? "Could not load" : "In list: " + added + "/" + r.items.size(), 13);
+                      text(info, r.desc, 13);
+                      line.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+                      Button del = new Button(this);
+                      del.setText("🗑");
+                      del.setOnClickListener(v -> new AlertDialog.Builder(this).setMessage("Remove " + r.name + "?")
+                          .setPositiveButton("Remove", (d, w) -> {
                               Set<String> all = set("repos", DEFAULT);
-                              all.remove(r);
+                              all.remove(r.url);
                               prefs.edit().putStringSet("repos", all).apply();
                               load();
-                          });
-                      }
+                          }).setNegativeButton("Cancel", null).show());
+                      line.addView(del);
+                      if (!r.failed) line.setOnClickListener(v -> { curRepo = r; show(3); });
+                      list.addView(line);
+                  }
+              }
+
+              void repoScreen() {
+                  Button back = new Button(this);
+                  back.setText("← " + curRepo.name);
+                  back.setOnClickListener(v -> { curRepo = null; show(3); });
+                  page.addView(back);
+                  EditText q = new EditText(this);
+                  q.setHint("Search...");
+                  page.addView(q);
+                  LinkedHashSet<String> cats = new LinkedHashSet<>();
+                  for (JSONObject m : curRepo.items) {
+                      cats.add(m.optString("category", "Movies"));
+                      JSONArray g = m.optJSONArray("genres");
+                      for (int i = 0; g != null && i < g.length(); i++) cats.add(g.optString(i));
+                  }
+                  HorizontalScrollView hs = new HorizontalScrollView(this);
+                  LinearLayout chips = new LinearLayout(this);
+                  hs.addView(chips);
+                  page.addView(hs);
+                  LinearLayout list = column();
+                  LinearLayout st = column();
+                  page.addView(list); page.addView(st);
+                  String[] state = {"", ""};
+                  Runnable refresh = () -> { st.removeAllViews(); stats(st); };
+                  Runnable draw = () -> { drawItems(list, state[0], state[1], refresh); refresh.run(); };
+                  for (String c : cats) {
+                      Button b = new Button(this);
+                      b.setText(c);
+                      b.setOnClickListener(v -> {
+                          state[1] = state[1].equals(c) ? "" : c;
+                          for (int i = 0; i < chips.getChildCount(); i++) {
+                              boolean on = state[1].isEmpty() || ((Button) chips.getChildAt(i)).getText().toString().equals(state[1]);
+                              chips.getChildAt(i).setAlpha(on ? 1f : 0.4f);
+                          }
+                          draw.run();
+                      });
+                      chips.addView(b);
+                  }
+                  q.addTextChangedListener(new TextWatcher() {
+                      public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                      public void afterTextChanged(Editable e) {}
+                      public void onTextChanged(CharSequence s, int a, int b, int c) { state[0] = s.toString().toLowerCase(); draw.run(); }
+                  });
+                  draw.run();
+              }
+
+              void drawItems(LinearLayout list, String q, String chip, Runnable after) {
+                  list.removeAllViews();
+                  Set<String> f = set("favs", null);
+                  for (JSONObject m : curRepo.items) {
+                      if (!m.optString("title").toLowerCase().contains(q)) continue;
+                      JSONArray g = m.optJSONArray("genres");
+                      List<String> names = new ArrayList<>();
+                      for (int i = 0; g != null && i < g.length(); i++) names.add(g.optString(i));
+                      if (!chip.isEmpty() && !chip.equals(m.optString("category", "Movies")) && !names.contains(chip)) continue;
+                      LinearLayout line = new LinearLayout(this);
+                      line.setGravity(Gravity.CENTER_VERTICAL);
+                      line.setPadding(dp(12), dp(10), dp(12), dp(10));
+                      image(line, m.optString("poster"), dp(48), dp(72));
+                      LinearLayout info = column();
+                      text(info, m.optString("title"), 18);
+                      List<String> bits = new ArrayList<>();
+                      if (!m.optString("year").isEmpty()) bits.add(m.optString("year"));
+                      if (!names.isEmpty()) bits.add(TextUtils.join(", ", names));
+                      int n = m.optJSONArray("sources").length();
+                      bits.add(n + (n > 1 ? " sources" : " source"));
+                      text(info, TextUtils.join(" · ", bits), 13);
+                      text(info, m.optString("description"), 13);
+                      line.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+                      String key = id(m);
+                      Button add = new Button(this);
+                      add.setText(f.contains(key) ? "✓" : "⭳");
+                      add.setOnClickListener(v -> {
+                          Set<String> s = set("favs", null);
+                          if (!s.add(key)) s.remove(key);
+                          prefs.edit().putStringSet("favs", s).apply();
+                          add.setText(s.contains(key) ? "✓" : "⭳");
+                          after.run();
+                      });
+                      line.addView(add);
+                      line.setOnClickListener(v -> details(m));
+                      list.addView(line);
                   }
               }
 
@@ -254,7 +414,12 @@ jobs:
                   });
               }
               void play(JSONObject m) { startActivity(new Intent(this, PlayerActivity.class).putExtra("movie", m.toString())); }
-              @Override public void onBackPressed() { if (inDetails || tab != 0) show(inDetails ? tab : 0); else finish(); }
+              @Override public void onBackPressed() {
+                  if (inDetails) show(tab);
+                  else if (tab == 3 && curRepo != null) { curRepo = null; show(3); }
+                  else if (tab != 0) show(0);
+                  else finish();
+              }
           }
           EOF
 
