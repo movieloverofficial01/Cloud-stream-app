@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>My Cinema</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#000;color:#e8e9ee;font:15px system-ui,sans-serif;padding-bottom:80px}
+button,input{font:inherit;color:inherit;background:#141414;border:0;border-radius:8px;padding:12px}
+button{cursor:pointer}
+input{width:100%;margin:8px 0}
+.main{background:#e8e9ee;color:#000;font-weight:700}
+.wide{width:100%;margin-top:10px}
+.hero{height:62vh;background:#15152a center/cover;display:flex;align-items:flex-end}
+.fade{width:100%;padding:60px 16px 12px;background:linear-gradient(transparent,#000);display:flex;justify-content:space-around;align-items:center}
+.fade .main{padding:14px 36px}
+.fade button:not(.main){background:none}
+h1,h2,h3{margin:12px 0}
+section,.page{padding:0 12px}
+.row{display:flex;gap:8px;overflow-x:auto}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.card{text-align:center;font-size:13px;cursor:pointer;min-width:31%;max-width:31vw}
+.grid .card{min-width:0;max-width:none}
+.poster{aspect-ratio:2/3;border-radius:12px;background:#1c1c34 center/cover;margin-bottom:6px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#121212;display:flex;justify-content:space-around;padding:10px 0 calc(10px + env(safe-area-inset-bottom))}
+nav button{background:none;border-radius:30px;padding:10px 20px}
+nav .on{background:#1b1d3a;color:#6f7bff}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.chips span{background:#141414;padding:8px 14px;border-radius:8px}
+#player{position:fixed;inset:0;background:#000;z-index:5;display:none}
+video{width:100%;height:100%;object-fit:contain}
+#ui{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:12px;background:#0007}
+#ui button{background:none}
+#ui div{display:flex;align-items:center;justify-content:space-evenly;gap:8px}
+#seek{flex:1;accent-color:#4050fa;padding:0}
+#unlock{position:absolute;top:12px;right:12px;display:none}
+#menu{position:absolute;inset:0;background:#000e;overflow:auto;padding:16px;display:none}
+#menu button{display:block;width:100%;text-align:left;margin:4px 0}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<nav>
+<button data-t="home">Home</button><button data-t="search">Search</button><button data-t="library">Library</button><button data-t="settings">Settings</button>
+</nav>
+<div id="player">
+<video id="v" playsinline></video>
+<div id="ui">
+<div style="justify-content:flex-start"><button id="back">← Back</button><b id="name"></b></div>
+<div><button id="rw">⟲ 10</button><button id="pp" style="font-size:44px">▶</button><button id="ff">10 ⟳</button></div>
+<section>
+<div><span id="now">0:00</span><input id="seek" type="range" min="0" max="1000" value="0"><span id="left">0:00</span></div>
+<div><button id="lock">🔓 Lock</button><button id="size">⛶ Resize</button><button id="src">☰ Source</button></div>
+</section>
+</div>
+<button id="unlock">🔒 Unlock</button>
+<div id="menu"></div>
+<input id="file" type="file" accept=".srt,.vtt" hidden>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dashjs@4.7.4/dist/dash.all.min.js"></script>
+<script>
+const $=s=>document.querySelector(s), v=$('#v');
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,x)=>{try{localStorage.setItem(k,JSON.stringify(x))}catch{}};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const bg=u=>u?`style="background-image:url('${esc(encodeURI(u))}')"`:'';
+let repos=load('repos',['repo.json']), favs=load('favs',[]), hist=load('hist',{}), items=[], errors=[], tab='home', cur, hls, dash, srcIndex=0;
+
+async function loadRepos(){
+  items=[];errors=[];
+  for(const u of repos){
+    try{
+      const url=u.replace('github.com','raw.githubusercontent.com').replace('/blob/','/');
+      const r=await fetch(url,{cache:'no-store'});
+      if(!r.ok)throw 0;
+      const data=await r.json();
+      items.push(...data.items.filter(i=>i.title&&i.sources?.length).map(i=>({...i,repo:data.name||'Repo',id:u+'|'+i.title})));
+    }catch{errors.push(u)}
+  }
+  show('home');
+}
+const card=i=>`<div class="card" data-id="${esc(i.id)}"><div class="poster" ${bg(i.poster)}></div>${esc(i.title)}</div>`;
+const row=(t,a)=>a.length?`<section><h2>${esc(t)}</h2><div class="row">${a.map(card).join('')}</div></section>`:'';
+const find=id=>items.find(i=>i.id===id);
+const bind=()=>document.querySelectorAll('.card').forEach(c=>c.onclick=()=>details(find(c.dataset.id)));
+
+function show(t){
+  tab=t;
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+  const app=$('#app');
+  if(t==='home'){
+    const h=items[0];
+    const cont=Object.keys(hist).map(find).filter(Boolean).reverse();
+    app.innerHTML=h?`<div class="hero" ${bg(h.backdrop||h.poster)}><div class="fade">
+      <button id="hfav">＋ My list</button><button class="main" id="hplay">▶ Play</button><button id="hinfo">ⓘ Info</button></div></div>`
+      +row('Continue Watching',cont)+[...new Set(items.map(i=>i.category||'Movies'))].map(c=>row(c,items.filter(i=>(i.category||'Movies')===c))).join('')
+      :`<div class="page"><h2>No movies yet</h2><p>Add a repo link in Settings.</p></div>`;
+    if(h){$('#hfav').onclick=()=>fav(h);$('#hplay').onclick=()=>play(h);$('#hinfo').onclick=()=>details(h)}
+  }else if(t==='search'){
+    app.innerHTML=`<div class="page"><input id="q" placeholder="Search movies"><div class="grid" id="res"></div></div>`;
+    $('#q').oninput=e=>{$('#res').innerHTML=items.filter(i=>i.title.toLowerCase().includes(e.target.value.toLowerCase())).map(card).join('');bind()};
+    $('#q').oninput({target:$('#q')});
+  }else if(t==='library'){
+    app.innerHTML=`<div class="page"><h1>My list</h1><div class="grid">${items.filter(i=>favs.includes(i.id)).map(card).join('')}</div></div>`;
+  }else{
+    app.innerHTML=`<div class="page"><h1>Repos</h1><input id="url" placeholder="GitHub repo.json link"><button class="main wide" id="add">Add repo</button>
+      ${repos.map((r,n)=>`<h3>${esc(r)}${errors.includes(r)?' (could not load)':''}</h3><button data-del="${n}">Remove</button>`).join('')}</div>`;
+    $('#add').onclick=()=>{const u=$('#url').value.trim();if(u&&!repos.includes(u)){repos.push(u);save('repos',repos);loadRepos()}};
+    document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{repos.splice(+b.dataset.del,1);save('repos',repos);loadRepos()});
+  }
+  bind();
+}
+function fav(i){
+  favs=favs.includes(i.id)?favs.filter(x=>x!==i.id):[...favs,i.id];save('favs',favs);
+  alert(favs.includes(i.id)?'Added to My list':'Removed from My list');
+}
+function details(i){
+  const p=hist[i.id];
+  $('#app').innerHTML=`<div class="hero" style="height:36vh;${i.backdrop||i.poster?`background-image:url('${esc(encodeURI(i.backdrop||i.poster))}')`:''}"></div>
+  <div class="page"><button id="b">← Back</button> <button id="f">♡ My list</button> <button id="s">Share</button>
+  <h1>${esc(i.title)}</h1><div class="chips">${[i.repo,i.year,i.rating,i.duration].filter(Boolean).map(x=>`<span>${esc(x)}</span>`).join('')}</div>
+  <p>${esc(i.description)}</p><div class="chips">${(i.cast||[]).concat(i.genres||[]).map(x=>`<span>${esc(x)}</span>`).join('')}</div>
+  <button class="main wide" id="p">▶ ${p?'Resume':'Play'}</button><button class="wide" id="d">⭳ Download</button></div>`;
+  scrollTo(0,0);
+  $('#b').onclick=()=>show(tab);$('#f').onclick=()=>fav(i);$('#p').onclick=()=>play(i);
+  $('#s').onclick=()=>navigator.share?.({title:i.title,url:location.href});
+  $('#d').onclick=()=>{const s=i.sources.find(s=>/\.mp4/i.test(s.url));if(!s)return alert('Only MP4 sources can be downloaded');const a=document.createElement('a');a.href=s.url;a.download='';a.target='_blank';a.click()};
+}
+function source(n,at){
+  hls?.destroy();dash?.reset();hls=dash=null;srcIndex=n;
+  const u=cur.sources[n].url;
+  v.onloadedmetadata=()=>{if(at)v.currentTime=at};
+  if(/\.m3u8/i.test(u)&&window.Hls?.isSupported()){hls=new Hls();hls.loadSource(u);hls.attachMedia(v)}
+  else if(/\.mpd/i.test(u)&&window.dashjs){dash=dashjs.MediaPlayer().create();dash.initialize(v,u,false)}
+  else v.src=u;
+  v.play().catch(()=>{});
+}
+function subtitle(url){
+  v.querySelectorAll('track').forEach(t=>t.remove());
+  if(!url)return;
+  fetch(url).then(r=>r.text()).then(x=>{
+    const vtt=x.trim().startsWith('WEBVTT')?x:'WEBVTT\n\n'+x.replace(/(\d\d:\d\d:\d\d),(\d{3})/g,'$1.$2');
+    const t=document.createElement('track');t.kind='subtitles';t.src=URL.createObjectURL(new Blob([vtt],{type:'text/vtt'}));
+    v.append(t);t.track.mode='showing';
+  }).catch(()=>alert('Subtitle could not load'));
+}
+function play(i){
+  cur=i;$('#player').style.display='block';$('#name').textContent=i.title;
+  subtitle();source(0,hist[i.id]);
+  $('#player').requestFullscreen?.().then(()=>screen.orientation?.lock?.('landscape').catch(()=>{})).catch(()=>{});
+}
+$('#back').onclick=()=>{
+  v.pause();hls?.destroy();dash?.reset();hls=dash=null;v.removeAttribute('src');v.load();
+  $('#player').style.display='none';if(document.fullscreenElement)document.exitFullscreen();show(tab);
+};
+const fmt=s=>isFinite(s)?new Date(s*1000).toISOString().slice(s<3600?14:11,19):'0:00';
+v.ontimeupdate=()=>{
+  $('#now').textContent=fmt(v.currentTime);$('#left').textContent='-'+fmt(v.duration-v.currentTime);
+  if(v.duration){$('#seek').value=v.currentTime/v.duration*1000;if(v.currentTime>5){hist[cur.id]=v.currentTime;save('hist',hist)}}
+};
+v.onended=()=>{delete hist[cur.id];save('hist',hist)};
+v.onplay=()=>$('#pp').textContent='❚❚';v.onpause=()=>$('#pp').textContent='▶';
+v.onerror=()=>{if(cur&&v.getAttribute('src'))alert('This source failed. Try another from Source.')};
+$('#pp').onclick=()=>v.paused?v.play():v.pause();
+$('#rw').onclick=()=>v.currentTime-=10;$('#ff').onclick=()=>v.currentTime+=10;
+$('#seek').oninput=e=>{if(v.duration)v.currentTime=e.target.value/1000*v.duration};
+v.onclick=()=>{if($('#unlock').style.display!=='block')$('#ui').style.display=$('#ui').style.display==='none'?'flex':'none'};
+$('#lock').onclick=()=>{$('#ui').style.display='none';$('#unlock').style.display='block'};
+$('#unlock').onclick=()=>{$('#unlock').style.display='none';$('#ui').style.display='flex'};
+$('#size').onclick=()=>v.style.objectFit={contain:'cover',cover:'fill',fill:'contain'}[v.style.objectFit||'contain'];
+$('#src').onclick=()=>{
+  const m=$('#menu');m.style.display='block';
+  const opts=[...cur.sources.map((s,n)=>[(n===srcIndex?'✓ ':'')+(s.name||'Source '+(n+1)),()=>source(n,v.currentTime)]),
+    ['No subtitles',()=>subtitle()],
+    ...(cur.subtitles||[]).map(s=>['Subtitle: '+s.name,()=>subtitle(s.url)]),
+    ['＋ Load subtitle from file',()=>$('#file').click()],['Cancel',()=>{}]];
+  m.innerHTML='<h2>Sources and subtitles</h2>'+opts.map(o=>`<button>${esc(o[0])}</button>`).join('');
+  m.querySelectorAll('button').forEach((b,n)=>b.onclick=()=>{m.style.display='none';opts[n][1]()});
+};
+$('#file').onchange=e=>{const f=e.target.files[0];if(f)subtitle(URL.createObjectURL(f))};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.t));
+loadRepos();
+</script>
+</body>
+</html>
