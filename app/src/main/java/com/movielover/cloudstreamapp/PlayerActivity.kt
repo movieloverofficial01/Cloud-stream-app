@@ -5,7 +5,6 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -37,10 +36,11 @@ class PlayerActivity : AppCompatActivity() {
             playerView.player = exo
 
             exo.addListener(object : Player.Listener {
-                override fun onPlayerError(error: PlaybackException) {
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    val reason = error.message ?: "Playback error code ${error.errorCode}"
                     Toast.makeText(
                         this@PlayerActivity,
-                        "Playback error: ${error.errorCodeName} (${error.message ?: "Cannot play stream"})",
+                        "Cannot play: $reason",
                         Toast.LENGTH_LONG
                     ).show()
                 }
