@@ -45,9 +45,11 @@ class ExtensionsActivity : AppCompatActivity() {
 
         rvExtensions.layoutManager = LinearLayoutManager(this)
         adapter = ExtensionAdapter(items) { ext ->
-            ext.installed = !ext.installed
+            val nextState = !ext.installed
+            ext.installed = nextState
+            ExtensionStorage.setInstalled(this, ext.name, nextState)
             adapter.notifyDataSetChanged()
-            val stateText = if (ext.installed) "Installed" else "Removed"
+            val stateText = if (nextState) "Installed" else "Removed"
             Toast.makeText(this, "${ext.name}: $stateText", Toast.LENGTH_SHORT).show()
         }
         rvExtensions.adapter = adapter
@@ -59,14 +61,16 @@ class ExtensionsActivity : AppCompatActivity() {
                     language = "English",
                     version = 1,
                     sizeKb = 180,
-                    description = "Sample JSON source provider"
+                    description = "Sample JSON source provider",
+                    installed = ExtensionStorage.isInstalled(this, "SampleMovieProvider")
                 ),
                 ExtensionItem(
                     name = "SampleAnimeSource",
                     language = "Multi",
                     version = 2,
                     sizeKb = 240,
-                    description = "Sample anime extension entry"
+                    description = "Sample anime extension entry",
+                    installed = ExtensionStorage.isInstalled(this, "SampleAnimeSource")
                 )
             )
         )
@@ -108,6 +112,9 @@ class ExtensionsActivity : AppCompatActivity() {
             }
             val pluginUrl = obj.optString("url", obj.optString("downloadUrl", ""))
 
+            val streamsObj = ExtensionStorage.parseStreamsArrayIfPresent(obj)
+            ExtensionStorage.saveExtensionStreams(this, rawName, streamsObj)
+
             parsed.add(
                 ExtensionItem(
                     name = rawName,
@@ -115,7 +122,8 @@ class ExtensionsActivity : AppCompatActivity() {
                     version = version,
                     sizeKb = sizeKb,
                     description = desc,
-                    pluginUrl = pluginUrl
+                    pluginUrl = pluginUrl,
+                    installed = ExtensionStorage.isInstalled(this, rawName)
                 )
             )
         }
