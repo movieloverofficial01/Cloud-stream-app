@@ -1,5 +1,6 @@
 package com.movielover.cloudstreamapp
 
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Button
 import android.widget.ImageView
@@ -19,6 +20,8 @@ class DetailsActivity : AppCompatActivity() {
         val meta = intent.getStringExtra("EXTRA_META") ?: "1080p · Stream Ready"
         val desc = intent.getStringExtra("EXTRA_DESC")
             ?: "Select Play to start streaming or Download to save for later."
+        val streamUrl = intent.getStringExtra("EXTRA_STREAM_URL")
+            ?: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
 
         val ivPoster = findViewById<ImageView>(R.id.ivDetailPoster)
         val tvTitle = findViewById<TextView>(R.id.tvDetailTitle)
@@ -35,7 +38,10 @@ class DetailsActivity : AppCompatActivity() {
         }
 
         btnPlay.setOnClickListener {
-            Toast.makeText(this, "Playing: $title", Toast.LENGTH_SHORT).show()
+            val intent = Intent(this, PlayerActivity::class.java).apply {
+                putExtra("EXTRA_STREAM_URL", streamUrl)
+            }
+            startActivity(intent)
         }
 
         btnDownload.setOnClickListener {
