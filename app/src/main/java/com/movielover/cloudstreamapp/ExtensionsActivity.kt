@@ -14,7 +14,10 @@ import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
+import java.net.HttpURLConnection
 import java.net.URL
 
 data class ExtensionItem(
@@ -23,6 +26,7 @@ data class ExtensionItem(
     val version: Int,
     val sizeKb: Int,
     val description: String,
+    val pluginUrl: String = "",
     var installed: Boolean = false
 )
 
@@ -48,11 +52,22 @@ class ExtensionsActivity : AppCompatActivity() {
         }
         rvExtensions.adapter = adapter
 
-        // Default sample items so the screen isn't empty on first open
         items.addAll(
             listOf(
-                ExtensionItem("SampleMovieProvider", "English", 1, 180, "Sample JSON source provider"),
-                ExtensionItem("SampleAnimeSource", "Multi", 2, 240, "Sample anime extension entry")
+                ExtensionItem(
+                    name = "SampleMovieProvider",
+                    language = "English",
+                    version = 1,
+                    sizeKb = 180,
+                    description = "Sample JSON source provider"
+                ),
+                ExtensionItem(
+                    name = "SampleAnimeSource",
+                    language = "Multi",
+                    version = 2,
+                    sizeKb = 240,
+                    description = "Sample anime extension entry"
+                )
             )
         )
         adapter.notifyDataSetChanged()
@@ -67,29 +82,88 @@ class ExtensionsActivity : AppCompatActivity() {
         }
     }
 
+    private fun fetchText(targetUrl: String): String {
+        val connection = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15000
+            readTimeout = 15000
+            setRequestProperty("User-Agent", "CloudStreamApp/1.0")
+        }
+        return connection.inputStream.bufferedReader().use { it.readText() }
+    }
+
+    private fun parsePluginArray(arr: JSONArray, parsed: MutableList<ExtensionItem>) {
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val rawName = obj.optString("name", "").ifBlank {
+                obj.optString("title", "Extension ${i + 1}")
+            }
+            val rawLang = obj.optString("language", "").ifBlank {
+                obj.optString("lang", "Multi")
+            }
+            val version = obj.optInt("version", 1)
+            val sizeKb = obj.optInt("fileSize", obj.optInt("sizeKb", 100))
+            val desc = obj.optString("description", "").ifBlank {
+                obj.optString("desc", "Repository plugin")
+            }
+            val pluginUrl = obj.optString("url", obj.optString("downloadUrl", ""))
+
+            parsed.add(
+                ExtensionItem(
+                    name = rawName,
+                    language = rawLang,
+                    version = version,
+                    sizeKb = sizeKb,
+                    description = desc,
+                    pluginUrl = pluginUrl
+                )
+            )
+        }
+    }
+
     private fun loadFromJsonUrl(url: String) {
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val raw = URL(url).readText()
-                    val root = JSONObject(raw)
-                    val arr = root.optJSONArray("plugins")
-                        ?: root.optJSONArray("extensions")
-                        ?: root.optJSONArray("items")
-
+                    val raw = fetchText(url)
                     val parsed = mutableListOf<ExtensionItem>()
-                    if (arr != null) {
-                        for (i in 0 until arr.length()) {
-                            val obj = arr.optJSONObject(i) ?: continue
-                            parsed.add(
-                                ExtensionItem(
-                                    name = obj.optString("name", obj.optString("title", "Extension ${i + 1}")),
-                                    language = obj.optString("language", obj.optString("lang", "Multi")),
-                                    version = obj.optInt("version", 1),
-                                    sizeKb = obj.optInt("sizeKb", 100),
-                                    description = obj.optString("description", obj.optString("desc", "Custom extension"))
-                                )
-                            )
+                    val token = JSONTokener(raw).nextValue()
+
+                    when (token) {
+                        is JSONArray -> {
+                            parsePluginArray(token, parsed)
+                        }
+                        is JSONObject -> {
+                            val directArray = token.optJSONArray("plugins")
+                                ?: token.optJSONArray("extensions")
+                                ?: token.optJSONArray("items")
+
+                            if (directArray != null) {
+                                parsePluginArray(directArray, parsed)
+                            }
+
+                            val pluginLists = token.optJSONArray("pluginLists")
+                            if (pluginLists != null) {
+                                for (idx in 0 until pluginLists.length()) {
+                                    val listUrl = pluginLists.optString(idx, "").trim()
+                                    if (listUrl.isNotEmpty()) {
+                                        runCatching {
+                                            val listRaw = fetchText(listUrl)
+                                            val listToken = JSONTokener(listRaw).nextValue()
+                                            if (listToken is JSONArray) {
+                                                parsePluginArray(listToken, parsed)
+                                            } else if (listToken is JSONObject) {
+                                                val nested = listToken.optJSONArray("plugins")
+                                                    ?: listToken.optJSONArray("extensions")
+                                                    ?: listToken.optJSONArray("items")
+                                                if (nested != null) {
+                                                    parsePluginArray(nested, parsed)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     parsed
@@ -100,9 +174,17 @@ class ExtensionsActivity : AppCompatActivity() {
                 items.clear()
                 items.addAll(loaded)
                 adapter.notifyDataSetChanged()
-                Toast.makeText(this@ExtensionsActivity, "Loaded ${loaded.size} extensions", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    this@ExtensionsActivity,
+                    "Loaded ${loaded.size} extensions",
+                    Toast.LENGTH_SHORT
+                ).show()
             }.onFailure { err ->
-                Toast.makeText(this@ExtensionsActivity, "Failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    this@ExtensionsActivity,
+                    "Failed: ${err.message}",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }
