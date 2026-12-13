@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -15,7 +16,8 @@ data class SimpleMedia(
     val title: String,
     val posterUrl: String,
     val meta: String = "1080p · Stream Ready",
-    val description: String = "Watch high-quality streaming media or save for offline viewing."
+    val description: String = "Watch high-quality streaming media or save for offline viewing.",
+    val streamUrl: String = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
 )
 
 class MainActivity : AppCompatActivity() {
@@ -23,6 +25,11 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
+        val btnOpenExtensions = findViewById<Button>(R.id.btnOpenExtensions)
+        btnOpenExtensions.setOnClickListener {
+            startActivity(Intent(this, ExtensionsActivity::class.java))
+        }
 
         val rvContinue = findViewById<RecyclerView>(R.id.rvContinueWatching)
         val rvCatalog = findViewById<RecyclerView>(R.id.rvCatalog)
@@ -74,6 +81,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra("EXTRA_POSTER", item.posterUrl)
                 putExtra("EXTRA_META", item.meta)
                 putExtra("EXTRA_DESC", item.description)
+                putExtra("EXTRA_STREAM_URL", item.streamUrl)
             }
             startActivity(intent)
         }
