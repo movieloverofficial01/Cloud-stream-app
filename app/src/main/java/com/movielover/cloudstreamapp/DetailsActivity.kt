@@ -15,14 +15,6 @@ class DetailsActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_details)
 
-        val title = intent.getStringExtra("EXTRA_TITLE") ?: "Untitled"
-        val posterUrl = intent.getStringExtra("EXTRA_POSTER") ?: ""
-        val meta = intent.getStringExtra("EXTRA_META") ?: "1080p · Stream Ready"
-        val desc = intent.getStringExtra("EXTRA_DESC")
-            ?: "Select Play to start streaming or Download to save for later."
-        val streamUrl = intent.getStringExtra("EXTRA_STREAM_URL")
-            ?: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
-
         val ivPoster = findViewById<ImageView>(R.id.ivDetailPoster)
         val tvTitle = findViewById<TextView>(R.id.tvDetailTitle)
         val tvMeta = findViewById<TextView>(R.id.tvDetailMeta)
@@ -30,22 +22,42 @@ class DetailsActivity : AppCompatActivity() {
         val btnPlay = findViewById<Button>(R.id.btnPlay)
         val btnDownload = findViewById<Button>(R.id.btnDownload)
 
+        val title = intent.getStringExtra("EXTRA_TITLE") ?: "Media Title"
+        val poster = intent.getStringExtra("EXTRA_POSTER") ?: ""
+        val baseMeta = intent.getStringExtra("EXTRA_META") ?: "1080p · Stream Ready"
+        val baseDesc = intent.getStringExtra("EXTRA_DESC")
+            ?: "High-definition streaming media available to play."
+        val fallbackStreamUrl = intent.getStringExtra("EXTRA_STREAM_URL")
+            ?: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
+
+        val resolved = ExtensionStorage.resolveStreamForTitle(
+            context = this,
+            title = title,
+            fallbackUrl = fallbackStreamUrl
+        )
+
         tvTitle.text = title
-        tvMeta.text = meta
-        tvDesc.text = desc
-        if (posterUrl.isNotEmpty()) {
-            ivPoster.load(posterUrl)
+        tvMeta.text = "$baseMeta · Source: ${resolved.sourceName}"
+        tvDesc.text = "$baseDesc\n\nActive Source: ${resolved.sourceName} (${resolved.qualityLabel})"
+
+        if (poster.isNotBlank()) {
+            ivPoster.load(poster)
         }
 
         btnPlay.setOnClickListener {
             val intent = Intent(this, PlayerActivity::class.java).apply {
-                putExtra("EXTRA_STREAM_URL", streamUrl)
+                putExtra("STREAM_URL", resolved.streamUrl)
+                putExtra("TITLE", title)
             }
             startActivity(intent)
         }
 
         btnDownload.setOnClickListener {
-            Toast.makeText(this, "Downloading: $title", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                this,
+                "Source (${resolved.sourceName}): ${resolved.streamUrl}",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 }
