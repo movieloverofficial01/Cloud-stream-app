@@ -1,11 +1,11 @@
 package com.movielover.cloudstreamapp
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -13,7 +13,9 @@ import coil.load
 
 data class SimpleMedia(
     val title: String,
-    val posterUrl: String
+    val posterUrl: String,
+    val meta: String = "1080p · Stream Ready",
+    val description: String = "Watch high-quality streaming media or save for offline viewing."
 )
 
 class MainActivity : AppCompatActivity() {
@@ -31,23 +33,53 @@ class MainActivity : AppCompatActivity() {
             LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
 
         val continueItems = listOf(
-            SimpleMedia("Mirzapur", "https://placehold.co/300x450/1b1b26/ffffff?text=Mirzapur"),
-            SimpleMedia("Harry Potter 2", "https://placehold.co/300x450/1b1b26/ffffff?text=HP+2")
+            SimpleMedia(
+                title = "Mirzapur",
+                posterUrl = "https://placehold.co/300x450/1b1b26/ffffff?text=Mirzapur",
+                meta = "Series · S1:E1 · 1080p",
+                description = "Resume watching from where you left off."
+            ),
+            SimpleMedia(
+                title = "Harry Potter 2",
+                posterUrl = "https://placehold.co/300x450/1b1b26/ffffff?text=HP+2",
+                meta = "Movie · Blu-Ray · 1080p",
+                description = "Adventure and fantasy movie ready to play."
+            )
         )
 
         val catalogItems = listOf(
-            SimpleMedia("Classroom of the Elite", "https://placehold.co/300x450/23192d/ffffff?text=Anime+1"),
-            SimpleMedia("Forgotten Island", "https://placehold.co/300x450/16262e/ffffff?text=Cartoon+1"),
-            SimpleMedia("Steps (2026)", "https://placehold.co/300x450/1f1b33/ffffff?text=Steps")
+            SimpleMedia(
+                title = "Classroom of the Elite",
+                posterUrl = "https://placehold.co/300x450/23192d/ffffff?text=Anime+1",
+                meta = "Anime · 1080p",
+                description = "High school anime series available in your catalog."
+            ),
+            SimpleMedia(
+                title = "Forgotten Island",
+                posterUrl = "https://placehold.co/300x450/16262e/ffffff?text=Cartoon+1",
+                meta = "Cartoon · 2026",
+                description = "Animated adventure title in the catalog."
+            ),
+            SimpleMedia(
+                title = "Steps (2026)",
+                posterUrl = "https://placehold.co/300x450/1f1b33/ffffff?text=Steps",
+                meta = "Cartoon · 2026",
+                description = "Featured title in your media collection."
+            )
         )
 
-        rvContinue.adapter = PosterAdapter(continueItems) { item ->
-            Toast.makeText(this, "Selected: ${item.title}", Toast.LENGTH_SHORT).show()
+        val openDetails: (SimpleMedia) -> Unit = { item ->
+            val intent = Intent(this, DetailsActivity::class.java).apply {
+                putExtra("EXTRA_TITLE", item.title)
+                putExtra("EXTRA_POSTER", item.posterUrl)
+                putExtra("EXTRA_META", item.meta)
+                putExtra("EXTRA_DESC", item.description)
+            }
+            startActivity(intent)
         }
 
-        rvCatalog.adapter = PosterAdapter(catalogItems) { item ->
-            Toast.makeText(this, "Selected: ${item.title}", Toast.LENGTH_SHORT).show()
-        }
+        rvContinue.adapter = PosterAdapter(continueItems, openDetails)
+        rvCatalog.adapter = PosterAdapter(catalogItems, openDetails)
     }
 
     private class PosterAdapter(
