@@ -74,17 +74,20 @@ class ExtensionsActivity : AppCompatActivity() {
                     val raw = URL(url).readText()
                     val root = JSONObject(raw)
                     val arr = root.optJSONArray("plugins")
+                        ?: root.optJSONArray("extensions")
+                        ?: root.optJSONArray("items")
+
                     val parsed = mutableListOf<ExtensionItem>()
                     if (arr != null) {
                         for (i in 0 until arr.length()) {
                             val obj = arr.optJSONObject(i) ?: continue
                             parsed.add(
                                 ExtensionItem(
-                                    name = obj.optString("name", "Extension ${i + 1}"),
-                                    language = obj.optString("language", "Multi"),
+                                    name = obj.optString("name", obj.optString("title", "Extension ${i + 1}")),
+                                    language = obj.optString("language", obj.optString("lang", "Multi")),
                                     version = obj.optInt("version", 1),
                                     sizeKb = obj.optInt("sizeKb", 100),
-                                    description = obj.optString("description", "Custom extension")
+                                    description = obj.optString("description", obj.optString("desc", "Custom extension"))
                                 )
                             )
                         }
