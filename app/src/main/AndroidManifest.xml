@@ -5,9 +5,13 @@
 
     <application
         android:allowBackup="true"
-        android:label="CloudStreamApp"
+        android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.Material3.Dark.NoActionBar">
+
+        <activity
+            android:name=".DetailsActivity"
+            android:exported="false" />
 
         <activity
             android:name=".MainActivity"
